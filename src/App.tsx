@@ -1,0 +1,147 @@
+import { useCallback, useState } from 'react';
+import { BackofficeView } from './components/BackofficeView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FanAppView } from './components/FanAppView';
+import { Header } from './components/Header';
+import { useClubStore } from './services/clubStore';
+import { AppMode, FanTab } from './types';
+
+function ClubFanApp() {
+  const store = useClubStore();
+  const [mode, setMode] = useState<AppMode>('fan');
+  const [fanTab, setFanTab] = useState<FanTab>('matches');
+
+  const handleHeaderNavigate = useCallback(
+    (target: 'fan' | 'shop' | 'gallery' | 'backoffice') => {
+      if (target === 'fan') {
+        setMode('fan');
+        setFanTab('matches');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (target === 'shop') {
+        setMode('fan');
+        setFanTab('shop');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (target === 'gallery') {
+        setMode('fan');
+        setFanTab('gallery');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setMode('backoffice');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [],
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0B0C0E] text-[#F4F2EC]">
+      <Header
+        mode={mode}
+        activeTab={fanTab}
+        user={store.user}
+        onNavigate={handleHeaderNavigate}
+        onSignIn={store.signInGoogle}
+        onSignOut={store.signOutGoogle}
+      />
+
+      {store.authError && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3 w-full">
+          <p role="alert" className="text-xs text-red-400">
+            {store.authError}
+          </p>
+        </div>
+      )}
+
+      <main className="flex-1">
+        {mode === 'fan' ? (
+          <FanAppView
+            activeTab={fanTab}
+            onTabChange={setFanTab}
+            matches={store.matches}
+            userVotes={store.userVotes}
+            baseMvpTallies={store.baseMvpTallies}
+            reservations={store.reservations}
+            applaudedPhotos={store.applaudedPhotos}
+            onCastMvpVote={store.castMvpVote}
+            onCreateReservation={store.createMerchReservation}
+            onTogglePhotoApplause={store.togglePhotoApplause}
+            onOpenBackoffice={() => {
+              setMode('backoffice');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <BackofficeView
+            user={store.user}
+            isAdmin={store.isAdmin}
+            matches={store.matches}
+            reservations={store.reservations}
+            onUpdateMatch={store.updateMatch}
+            onAddMatch={store.addMatch}
+            onUpdateReservationStatus={store.updateReservationStatus}
+            onSwitchToFanApp={() => {
+              setMode('fan');
+              setFanTab('matches');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+      </main>
+
+      <footer className="border-t border-white/10 bg-[#0B0C0E] py-8 pb-20 md:pb-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-[#A3A6AE]">
+          <div className="space-y-1">
+            <p className="font-display text-base font-bold text-[#F4F2EC]">
+              El Pina d&apos;Or FC
+            </p>
+            <p>
+              Palmilheira · Ermesinde · Águas Santas · Est. 2026
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-5">
+            <button
+              type="button"
+              onClick={() => handleHeaderNavigate('fan')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Match Center
+            </button>
+            <button
+              type="button"
+              onClick={() => handleHeaderNavigate('shop')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Loja do Clube
+            </button>
+            <button
+              type="button"
+              onClick={() => handleHeaderNavigate('gallery')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Galeria
+            </button>
+            <button
+              type="button"
+              onClick={() => handleHeaderNavigate('backoffice')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Backoffice
+            </button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <ClubFanApp />
+    </ErrorBoundary>
+  );
+}

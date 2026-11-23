@@ -1,0 +1,143 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'rodrigo2006RODRIGO2006@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll([
+        'opponent', 'competition', 'isHome', 'dateIso', 'venueName',
+        'venueAddress', 'locality', 'homeScore', 'awayScore', 'status',
+        'mvpVotingOpen', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'opponent', 'competition', 'isHome', 'dateIso', 'venueName',
+        'venueAddress', 'locality', 'homeScore', 'awayScore', 'status',
+        'mvpVotingOpen', 'updatedAt'
+      ]) &&
+      data.opponent is string && data.opponent.size() >= 2 && data.opponent.size() <= 80 &&
+      data.competition is string && data.competition.size() >= 2 && data.competition.size() <= 80 &&
+      data.isHome is bool &&
+      data.dateIso is string && data.dateIso.size() >= 10 && data.dateIso.size() <= 40 &&
+      data.venueName is string && data.venueName.size() >= 2 && data.venueName.size() <= 100 &&
+      data.venueAddress is string && data.venueAddress.size() >= 4 && data.venueAddress.size() <= 160 &&
+      data.locality in ['Palmilheira', 'Ermesinde', 'Águas Santas', 'Visitante'] &&
+      data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 99 &&
+      data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 99 &&
+      data.status in ['scheduled', 'live', 'finished'] &&
+      data.mvpVotingOpen is bool &&
+      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidMvpVote(data) {
+      return data.keys().hasAll(['matchId', 'playerId', 'voterUid', 'voterName', 'createdAt']) &&
+        data.keys().hasOnly(['matchId', 'playerId', 'voterUid', 'voterName', 'createdAt']) &&
+        isValidId(data.matchId) &&
+        isValidId(data.playerId) &&
+        isValidId(data.voterUid) &&
+        data.voterUid == request.auth.uid &&
+        data.voterName is string && data.voterName.size() >= 1 && data.voterName.size() <= 80 &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
+    function isValidMerchReservation(data) {
+      return data.keys().hasAll([
+        'itemId', 'itemName', 'size', 'quantity', 'totalEur',
+        'fanName', 'fanContact', 'pickupLocality', 'status',
+        'ownerUid', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'itemId', 'itemName', 'size', 'quantity', 'totalEur',
+        'fanName', 'fanContact', 'pickupLocality', 'status',
+        'ownerUid', 'createdAt'
+      ]) &&
+      isValidId(data.itemId) &&
+      data.itemName is string && data.itemName.size() >= 2 && data.itemName.size() <= 100 &&
+      data.size in ['S', 'M', 'L', 'XL', 'Único'] &&
+      data.quantity is int && data.quantity >= 1 && data.quantity <= 20 &&
+      (data.totalEur is int || data.totalEur is float) && data.totalEur >= 1 && data.totalEur <= 5000 &&
+      data.fanName is string && data.fanName.size() >= 2 && data.fanName.size() <= 80 &&
+      data.fanContact is string && data.fanContact.size() >= 5 && data.fanContact.size() <= 80 &&
+      data.pickupLocality in ['Palmilheira', 'Ermesinde', 'Águas Santas'] &&
+      data.status in ['pending', 'confirmed', 'picked_up'] &&
+      isValidId(data.ownerUid) &&
+      data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
+    match /matches/{matchId} {
+      allow get: if isValidId(matchId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(matchId) && isValidMatch(incoming());
+      allow update: if isAdmin() && isValidId(matchId) && isValidMatch(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'homeScore', 'awayScore', 'status', 'mvpVotingOpen', 'updatedAt',
+          'opponent', 'competition', 'isHome', 'dateIso', 'venueName',
+          'venueAddress', 'locality'
+        ])
+      );
+      allow delete: if isAdmin() && isValidId(matchId);
+    }
+
+    match /mvpVotes/{voteId} {
+      allow get: if isSignedIn() && isValidId(voteId) && (existing().voterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.voterUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(voteId) &&
+        isValidMvpVote(incoming()) &&
+        voteId == incoming().matchId + '_' + request.auth.uid &&
+        exists(/databases/$(database)/documents/matches/$(incoming().matchId));
+      allow update, delete: if false;
+    }
+
+    match /merchReservations/{reservationId} {
+      allow get: if isSignedIn() && isValidId(reservationId) && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(reservationId) &&
+        isValidMerchReservation(incoming()) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().status == 'pending';
+      allow update: if isAdmin() &&
+        isValidId(reservationId) &&
+        isValidMerchReservation(incoming()) &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(reservationId);
+    }
+
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list, write: if false;
+    }
+  }
+}

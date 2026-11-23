@@ -1,0 +1,115 @@
+{
+  "entities": {
+    "Match": {
+      "title": "Match",
+      "description": "Calendário e resultados oficiais dos jogos do El Pina d'Or FC geridos pelo Backoffice.",
+      "type": "object",
+      "properties": {
+        "opponent": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "competition": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "isHome": { "type": "boolean" },
+        "dateIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "venueName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "venueAddress": { "type": "string", "minLength": 4, "maxLength": 160 },
+        "locality": {
+          "type": "string",
+          "enum": ["Palmilheira", "Ermesinde", "Águas Santas", "Visitante"],
+          "maxLength": 32
+        },
+        "homeScore": { "type": "integer" },
+        "awayScore": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "live", "finished"],
+          "maxLength": 16
+        },
+        "mvpVotingOpen": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opponent",
+        "competition",
+        "isHome",
+        "dateIso",
+        "venueName",
+        "venueAddress",
+        "locality",
+        "homeScore",
+        "awayScore",
+        "status",
+        "mvpVotingOpen",
+        "updatedAt"
+      ]
+    },
+    "MvpVote": {
+      "title": "MvpVote",
+      "description": "Voto de adepto para o Homem do Jogo num determinado encontro.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "playerId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "voterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "playerId", "voterUid", "voterName", "createdAt"]
+    },
+    "MerchReservation": {
+      "title": "MerchReservation",
+      "description": "Reserva de merchandising oficial da Loja do Clube feita por um adepto.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "size": {
+          "type": "string",
+          "enum": ["S", "M", "L", "XL", "Único"],
+          "maxLength": 16
+        },
+        "quantity": { "type": "integer" },
+        "totalEur": { "type": "number" },
+        "fanName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "fanContact": { "type": "string", "minLength": 5, "maxLength": 80 },
+        "pickupLocality": {
+          "type": "string",
+          "enum": ["Palmilheira", "Ermesinde", "Águas Santas"],
+          "maxLength": 32
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "picked_up"],
+          "maxLength": 16
+        },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemId",
+        "itemName",
+        "size",
+        "quantity",
+        "totalEur",
+        "fanName",
+        "fanContact",
+        "pickupLocality",
+        "status",
+        "ownerUid",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/Match" },
+      "description": "Calendário e resultados oficiais publicados pelo Backoffice."
+    },
+    "/mvpVotes/{voteId}": {
+      "schema": { "$ref": "#/entities/MvpVote" },
+      "description": "Votos únicos por adepto e jogo para o prémio Homem do Jogo."
+    },
+    "/merchReservations/{reservationId}": {
+      "schema": { "$ref": "#/entities/MerchReservation" },
+      "description": "Reservas de camisolas, cachecóis e bonés na Loja do Clube."
+    }
+  }
+}

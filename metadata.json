@@ -1,0 +1,6 @@
+{
+  "name": "El Pina d'Or FC",
+  "description": "App oficial de adeptos do El Pina d'Or FC (Palmilheira, Ermesinde e Águas Santas): Match Center, votação Homem do Jogo, Zona de Cânticos, Loja do Clube e Backoffice.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
