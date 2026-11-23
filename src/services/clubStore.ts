@@ -32,9 +32,10 @@ import {
   MerchReservation,
   ReservationStatus,
 } from '../types';
+import { isClubOwner } from '../utils/clubLogic';
 
 const STORAGE_KEYS = {
-  matches: 'el_pina_matches_v2',
+  matches: 'el_pina_matches_v3',
   userVotes: 'el_pina_mvp_votes_v2',
   reservations: 'el_pina_reservations_v1',
   applaudedPhotos: 'el_pina_applauded_photos_v1',
@@ -77,8 +78,7 @@ export function useClubStore() {
     readStorage<Record<string, boolean>>(STORAGE_KEYS.applaudedPhotos, {}),
   );
 
-  const isAdmin =
-    Boolean(user?.emailVerified) && user?.email === ADMIN_EMAIL;
+  const isAdmin = isClubOwner(user, ADMIN_EMAIL);
 
   useEffect(() => {
     void testConnection().then((ok) => setFirebaseOnline(ok));

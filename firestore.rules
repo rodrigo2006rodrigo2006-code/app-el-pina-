@@ -28,7 +28,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isVerified() && (
-        request.auth.token.email == 'rodrigo2006RODRIGO2006@gmail.com' ||
+        request.auth.token.email.lower() == 'rodrigo2006rodrigo2006@gmail.com' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
@@ -50,7 +50,7 @@ service cloud.firestore {
       data.dateIso is string && data.dateIso.size() >= 10 && data.dateIso.size() <= 40 &&
       data.venueName is string && data.venueName.size() >= 2 && data.venueName.size() <= 100 &&
       data.venueAddress is string && data.venueAddress.size() >= 4 && data.venueAddress.size() <= 160 &&
-      data.locality in ['Palmilheira', 'Ermesinde', 'Águas Santas', 'Visitante'] &&
+      data.locality in ['Ermesinde', 'Porto', 'Trofa', 'Maia', 'Palmilheira', 'Águas Santas', 'Visitante'] &&
       data.homeScore is int && data.homeScore >= 0 && data.homeScore <= 99 &&
       data.awayScore is int && data.awayScore >= 0 && data.awayScore <= 99 &&
       data.status in ['scheduled', 'live', 'finished'] &&

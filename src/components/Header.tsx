@@ -7,6 +7,7 @@ interface HeaderProps {
   mode: AppMode;
   activeTab: FanTab;
   user: User | null;
+  isAdmin: boolean;
   onNavigate: (target: 'fan' | 'shop' | 'gallery' | 'backoffice') => void;
   onSignIn: () => void;
   onSignOut: () => void;
@@ -16,6 +17,7 @@ export function Header({
   mode,
   activeTab,
   user,
+  isAdmin,
   onNavigate,
   onSignIn,
   onSignOut,
@@ -82,17 +84,19 @@ export function Header({
           >
             Galeria
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('backoffice')}
-            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              mode === 'backoffice'
-                ? 'text-[#F4F2EC] border-[#D4AF37]'
-                : 'border-transparent hover:text-[#F4F2EC]'
-            }`}
-          >
-            Backoffice
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigate('backoffice')}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                mode === 'backoffice'
+                  ? 'text-[#F4F2EC] border-[#D4AF37]'
+                  : 'border-transparent hover:text-[#F4F2EC]'
+              }`}
+            >
+              Backoffice
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: Single Primary Action */}

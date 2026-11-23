@@ -179,3 +179,122 @@ export function getPhotoApplauseCount(
 ): number {
   return photo.baseApplause + (applaudedIds[photo.id] ? 1 : 0);
 }
+
+export function isClubOwner(
+  user: { email?: string | null; emailVerified?: boolean } | null | undefined,
+  ownerEmail: string,
+): boolean {
+  if (!user?.email || !user.emailVerified) return false;
+  return user.email.trim().toLowerCase() === ownerEmail.trim().toLowerCase();
+}
+
+export function getNextScheduledMatch(
+  matches: MatchItem[],
+  nowMs: number = Date.now(),
+): MatchItem | null {
+  const scheduled = matches
+    .filter((m) => m.status === 'scheduled' && !Number.isNaN(new Date(m.dateIso).getTime()))
+    .sort((a, b) => new Date(a.dateIso).getTime() - new Date(b.dateIso).getTime());
+
+  if (scheduled.length === 0) return null;
+  const upcoming = scheduled.find((m) => new Date(m.dateIso).getTime() > nowMs);
+  return upcoming || scheduled[0];
+}
+
+export interface CountdownParts {
+  valid: boolean;
+  totalMs: number;
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  isExpired: boolean;
+}
+
+export function calculateCountdownParts(
+  targetDateIso: string,
+  nowMs: number = Date.now(),
+): CountdownParts {
+  const targetMs = new Date(targetDateIso).getTime();
+  if (Number.isNaN(targetMs)) {
+    return {
+      valid: false,
+      totalMs: 0,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+      isExpired: true,
+    };
+  }
+
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      valid: true,
+      totalMs: 0,
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+      isExpired: true,
+    };
+  }
+
+  const totalSec = Math.floor(diffMs / 1000);
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  return {
+    valid: true,
+    totalMs: diffMs,
+    days,
+    hours,
+    minutes,
+    seconds,
+    isExpired: false,
+  };
+}
+
+export function formatLocalDateTimePt(dateIso: string): {
+  weekdayLabel: string;
+  dateLabel: string;
+  timeLabel: string;
+  timeZoneLabel: string;
+} {
+  const date = new Date(dateIso);
+  if (Number.isNaN(date.getTime())) {
+    return {
+      weekdayLabel: '',
+      dateLabel: dateIso,
+      timeLabel: '--:--',
+      timeZoneLabel: 'Hora local',
+    };
+  }
+
+  const weekdayRaw = new Intl.DateTimeFormat('pt-PT', { weekday: 'long' }).format(date);
+  const weekdayLabel = weekdayRaw ? weekdayRaw.charAt(0).toUpperCase() + weekdayRaw.slice(1) : '';
+  const dateLabel = new Intl.DateTimeFormat('pt-PT', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
+  const timeLabel = new Intl.DateTimeFormat('pt-PT', {
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(date);
+  const tzParts = new Intl.DateTimeFormat('pt-PT', {
+    timeZoneName: 'short',
+  }).formatToParts(date);
+  const tzPart = tzParts.find((p) => p.type === 'timeZoneName')?.value;
+
+  return {
+    weekdayLabel,
+    dateLabel,
+    timeLabel,
+    timeZoneLabel: tzPart ? `Hora local · ${tzPart}` : 'Hora local',
+  };
+}
+

@@ -307,6 +307,21 @@ export const TEAM_PHOTOS: TeamPhoto[] = [
 
 export const SEED_MATCHES: MatchItem[] = [
   {
+    id: 'sq-next',
+    opponent: 'Milheirós',
+    competition: 'Taça Socca Porto · Próximo Encontro',
+    isHome: true,
+    dateIso: '2026-12-06T18:00:00',
+    venueName: 'Estádio Campo de Sonhos - Ermesinde',
+    venueAddress: 'Rua Campo de Sonhos, 4445 Ermesinde',
+    locality: 'Ermesinde',
+    homeScore: 0,
+    awayScore: 0,
+    status: 'scheduled',
+    mvpVotingOpen: false,
+    updatedAt: '2026-11-23T10:00:00',
+  },
+  {
     id: 'sq-final',
     opponent: 'Pintorrolas GADB',
     competition: 'Fase Final · Final (Manutenção)',

@@ -3,6 +3,7 @@ import {
   Award,
   Calendar,
   Camera,
+  Clock,
   ExternalLink,
   MapPin,
   Music,
@@ -33,11 +34,14 @@ import {
   PickupLocality,
 } from '../types';
 import {
+  calculateCountdownParts,
   calculateMvpStandings,
+  formatLocalDateTimePt,
   formatMatchDatePt,
   formatScoreLine,
   getDirectionsUrl,
   getMatchStatusLabel,
+  getNextScheduledMatch,
   stepGalleryIndex,
   validateMerchReservation,
 } from '../utils/clubLogic';
@@ -48,6 +52,7 @@ import { TeamGallerySection } from './TeamGallerySection';
 
 interface FanAppViewProps {
   activeTab: FanTab;
+  isAdmin: boolean;
   onTabChange: (tab: FanTab) => void;
   matches: MatchItem[];
   userVotes: Record<string, string>;
@@ -87,6 +92,7 @@ const POSITION_FILTERS = [
 
 export function FanAppView({
   activeTab,
+  isAdmin,
   onTabChange,
   matches,
   userVotes,
@@ -101,6 +107,7 @@ export function FanAppView({
   // Match Center state
   const [localityFilter, setLocalityFilter] = useState<'Todos' | Locality>('Todos');
   const [previewLightboxIndex, setPreviewLightboxIndex] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const previewPhotos = useMemo(() => TEAM_PHOTOS.slice(0, 4), []);
 
   // MVP Voting state
@@ -155,15 +162,39 @@ export function FanAppView({
   }, [activeTab]);
 
   useEffect(() => {
+    if (activeTab !== 'matches') return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [activeTab]);
+
+  useEffect(() => {
     if (!votableMatches.some((m) => m.id === selectedMvpMatchId) && votableMatches[0]) {
       setSelectedMvpMatchId(votableMatches[0].id);
     }
   }, [selectedMvpMatchId, votableMatches]);
 
+  const nextScheduledMatch = useMemo(
+    () => getNextScheduledMatch(matches, nowMs),
+    [matches, nowMs],
+  );
+
+  const countdown = useMemo(
+    () => (nextScheduledMatch ? calculateCountdownParts(nextScheduledMatch.dateIso, nowMs) : null),
+    [nextScheduledMatch, nowMs],
+  );
+
+  const nextMatchLocal = useMemo(
+    () => (nextScheduledMatch ? formatLocalDateTimePt(nextScheduledMatch.dateIso) : null),
+    [nextScheduledMatch],
+  );
+
   const featuredMatch = useMemo(() => {
     return (
       matches.find((m) => m.status === 'live') ||
-      matches.find((m) => m.status === 'scheduled') ||
+      matches.find((m) => m.status === 'finished') ||
       matches[0]
     );
   }, [matches]);
@@ -432,13 +463,15 @@ export function FanAppView({
 
           <div className="flex items-center gap-4 text-xs text-[#A3A6AE]">
             <span>Comunidade Palmilheira · Ermesinde · Águas Santas</span>
-            <button
-              type="button"
-              onClick={onOpenBackoffice}
-              className="hidden sm:inline-flex items-center gap-1.5 text-[#D4AF37] hover:text-[#E5C158] font-medium whitespace-nowrap shrink-0"
-            >
-              Atualizar no Backoffice
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenBackoffice}
+                className="hidden sm:inline-flex items-center gap-1.5 text-[#D4AF37] hover:text-[#E5C158] font-medium whitespace-nowrap shrink-0"
+              >
+                Atualizar no Backoffice
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -478,6 +511,90 @@ export function FanAppView({
                 ))}
               </div>
             </div>
+
+            {/* Next Match Countdown */}
+            {nextScheduledMatch && countdown && nextMatchLocal && (
+              <div
+                data-testid="next-match-countdown"
+                className="bg-[#14161B] border border-[#D4AF37]/40 rounded-2xl p-6 sm:p-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center"
+              >
+                <div className="lg:col-span-6 space-y-3">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    <span className="inline-flex items-center gap-1.5 text-[#D4AF37] font-semibold">
+                      <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>Contagem Decrescente · Próximo Jogo</span>
+                    </span>
+                    <span className="hidden sm:inline text-[#A3A6AE]" aria-hidden="true">·</span>
+                    <span className="text-[#A3A6AE] font-normal">{nextScheduledMatch.competition}</span>
+                  </div>
+
+                  <p className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
+                    {formatScoreLine(nextScheduledMatch).homeTeam}{' '}
+                    <span className="text-[#D4AF37]">vs</span>{' '}
+                    {formatScoreLine(nextScheduledMatch).awayTeam}
+                  </p>
+
+                  <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 rounded-xl bg-[#0B0C0E] border border-[#D4AF37]/30 text-xs sm:text-sm">
+                    <span className="inline-flex items-center gap-2 font-semibold text-[#F4F2EC]">
+                      <Calendar className="w-4 h-4 text-[#D4AF37] shrink-0" aria-hidden="true" />
+                      <span>
+                        {nextMatchLocal.weekdayLabel}, {nextMatchLocal.dateLabel}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#D4AF37]/15 border border-[#D4AF37]/30">
+                      <span className="font-mono font-bold text-[#D4AF37] tabular-nums">
+                        {nextMatchLocal.timeLabel}
+                      </span>
+                      <span className="text-[#A3A6AE] text-[11px] font-medium">
+                        {nextMatchLocal.timeZoneLabel}
+                      </span>
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#A3A6AE] flex items-start sm:items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+                    <span>
+                      {nextScheduledMatch.venueName} · {nextScheduledMatch.venueAddress}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="lg:col-span-6 flex flex-col sm:items-end gap-3">
+                  {countdown.isExpired ? (
+                    <div className="px-4 py-3 rounded-xl bg-[#0B0C0E] border border-[#D4AF37]/50 text-sm font-semibold text-[#D4AF37]">
+                      Dia de Jogo — Pontapé de saída iminente!
+                    </div>
+                  ) : (
+                    <div
+                      aria-label="Tempo restante para o próximo encontro"
+                      className="grid grid-cols-4 gap-2.5 sm:gap-3 w-full sm:w-auto"
+                    >
+                      {[
+                        { key: 'days', label: 'Dias', value: String(countdown.days).padStart(2, '0') },
+                        { key: 'hours', label: 'Horas', value: String(countdown.hours).padStart(2, '0') },
+                        { key: 'minutes', label: 'Min', value: String(countdown.minutes).padStart(2, '0') },
+                        { key: 'seconds', label: 'Seg', value: String(countdown.seconds).padStart(2, '0') },
+                      ].map((unit) => (
+                        <div
+                          key={unit.label}
+                          className="bg-[#0B0C0E] border border-white/10 rounded-xl px-3 py-3 sm:min-w-[78px] text-center"
+                        >
+                          <p
+                            data-testid={`countdown-${unit.key}`}
+                            className="font-mono text-2xl sm:text-3xl font-bold text-[#D4AF37] tabular-nums leading-none"
+                          >
+                            {unit.value}
+                          </p>
+                          <p className="text-[11px] uppercase tracking-wider text-[#A3A6AE] mt-1.5">
+                            {unit.label}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Featured Match Hero */}
             {featuredMatch && (

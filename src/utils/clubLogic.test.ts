@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateCountdownParts,
   calculateMvpStandings,
   filterTeamPhotos,
+  formatLocalDateTimePt,
   formatScoreLine,
   getDirectionsUrl,
+  getNextScheduledMatch,
   getPhotoApplauseCount,
+  isClubOwner,
   stepGalleryIndex,
   validateMatchScoreUpdate,
   validateMerchReservation,
 } from './clubLogic';
-import { MerchItem, Player, TeamPhoto } from '../types';
+import { MatchItem, MerchItem, Player, TeamPhoto } from '../types';
 
 const samplePlayers: Player[] = [
   { id: 'p1', number: 10, name: 'Rodrigo Pina', position: 'Médio Ofensivo', neighborhood: 'Palmilheira', highlights: '2 assistências' },
@@ -176,3 +180,83 @@ test('calculateMvpStandings handles real squad players including unassigned dors
   assert.equal(standings[0].votes, 11);
   assert.equal(standings[0].isLeader, true);
 });
+
+test('isClubOwner only authorizes verified club owner email regardless of casing', () => {
+  const owner = 'rodrigo2006RODRIGO2006@gmail.com';
+  assert.equal(isClubOwner(null, owner), false);
+  assert.equal(isClubOwner({ email: 'adepto@gmail.com', emailVerified: true }, owner), false);
+  assert.equal(isClubOwner({ email: 'rodrigo2006rodrigo2006@gmail.com', emailVerified: false }, owner), false);
+  assert.equal(isClubOwner({ email: 'rodrigo2006rodrigo2006@gmail.com', emailVerified: true }, owner), true);
+  assert.equal(isClubOwner({ email: 'rodrigo2006RODRIGO2006@gmail.com', emailVerified: true }, owner), true);
+});
+
+test('getNextScheduledMatch and calculateCountdownParts compute upcoming match countdown', () => {
+  const now = new Date('2026-11-23T12:00:00').getTime();
+  const sampleMatches: MatchItem[] = [
+    {
+      id: 'past',
+      opponent: 'Galáticos FC',
+      competition: 'Liga',
+      isHome: true,
+      dateIso: '2026-07-26T18:00:00',
+      venueName: 'Campo da Travagem',
+      venueAddress: 'Rua da Travagem',
+      locality: 'Ermesinde',
+      homeScore: 3,
+      awayScore: 1,
+      status: 'finished',
+      mvpVotingOpen: false,
+      updatedAt: '2026-07-26T19:00:00',
+    },
+    {
+      id: 'later',
+      opponent: 'H-Raki FC',
+      competition: 'Taça',
+      isHome: false,
+      dateIso: '2026-12-13T18:00:00',
+      venueName: 'Academia da Bola',
+      venueAddress: 'Porto',
+      locality: 'Porto',
+      homeScore: 0,
+      awayScore: 0,
+      status: 'scheduled',
+      mvpVotingOpen: false,
+      updatedAt: '2026-11-20T10:00:00',
+    },
+    {
+      id: 'next',
+      opponent: 'Milheirós',
+      competition: 'Taça',
+      isHome: true,
+      dateIso: '2026-11-25T14:30:15',
+      venueName: 'Estádio Campo de Sonhos',
+      venueAddress: 'Ermesinde',
+      locality: 'Ermesinde',
+      homeScore: 0,
+      awayScore: 0,
+      status: 'scheduled',
+      mvpVotingOpen: false,
+      updatedAt: '2026-11-20T10:00:00',
+    },
+  ];
+
+  const next = getNextScheduledMatch(sampleMatches, now);
+  assert.equal(next?.id, 'next');
+
+  const parts = calculateCountdownParts(next!.dateIso, now);
+  assert.equal(parts.valid, true);
+  assert.equal(parts.isExpired, false);
+  assert.equal(parts.days, 2);
+  assert.equal(parts.hours, 2);
+  assert.equal(parts.minutes, 30);
+  assert.equal(parts.seconds, 15);
+
+  const expired = calculateCountdownParts('2026-11-22T10:00:00', now);
+  assert.equal(expired.isExpired, true);
+  assert.equal(expired.days, 0);
+
+  const formatted = formatLocalDateTimePt(next!.dateIso);
+  assert.ok(formatted.timeLabel.includes('14:30'));
+  assert.ok(formatted.dateLabel.includes('2026'));
+});
+

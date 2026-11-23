@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { BackofficeView } from './components/BackofficeView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FanAppView } from './components/FanAppView';
@@ -10,6 +10,12 @@ function ClubFanApp() {
   const store = useClubStore();
   const [mode, setMode] = useState<AppMode>('fan');
   const [fanTab, setFanTab] = useState<FanTab>('matches');
+
+  useEffect(() => {
+    if (mode === 'backoffice' && !store.isAdmin) {
+      setMode('fan');
+    }
+  }, [mode, store.isAdmin]);
 
   const handleHeaderNavigate = useCallback(
     (target: 'fan' | 'shop' | 'gallery' | 'backoffice') => {
@@ -31,10 +37,13 @@ function ClubFanApp() {
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
+      if (!store.isAdmin) {
+        return;
+      }
       setMode('backoffice');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [],
+    [store.isAdmin],
   );
 
   return (
@@ -43,6 +52,7 @@ function ClubFanApp() {
         mode={mode}
         activeTab={fanTab}
         user={store.user}
+        isAdmin={store.isAdmin}
         onNavigate={handleHeaderNavigate}
         onSignIn={store.signInGoogle}
         onSignOut={store.signOutGoogle}
@@ -57,24 +67,7 @@ function ClubFanApp() {
       )}
 
       <main className="flex-1">
-        {mode === 'fan' ? (
-          <FanAppView
-            activeTab={fanTab}
-            onTabChange={setFanTab}
-            matches={store.matches}
-            userVotes={store.userVotes}
-            baseMvpTallies={store.baseMvpTallies}
-            reservations={store.reservations}
-            applaudedPhotos={store.applaudedPhotos}
-            onCastMvpVote={store.castMvpVote}
-            onCreateReservation={store.createMerchReservation}
-            onTogglePhotoApplause={store.togglePhotoApplause}
-            onOpenBackoffice={() => {
-              setMode('backoffice');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-          />
-        ) : (
+        {mode === 'backoffice' && store.isAdmin ? (
           <BackofficeView
             user={store.user}
             isAdmin={store.isAdmin}
@@ -86,6 +79,25 @@ function ClubFanApp() {
             onSwitchToFanApp={() => {
               setMode('fan');
               setFanTab('matches');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        ) : (
+          <FanAppView
+            activeTab={fanTab}
+            isAdmin={store.isAdmin}
+            onTabChange={setFanTab}
+            matches={store.matches}
+            userVotes={store.userVotes}
+            baseMvpTallies={store.baseMvpTallies}
+            reservations={store.reservations}
+            applaudedPhotos={store.applaudedPhotos}
+            onCastMvpVote={store.castMvpVote}
+            onCreateReservation={store.createMerchReservation}
+            onTogglePhotoApplause={store.togglePhotoApplause}
+            onOpenBackoffice={() => {
+              if (!store.isAdmin) return;
+              setMode('backoffice');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
@@ -124,13 +136,15 @@ function ClubFanApp() {
             >
               Galeria
             </button>
-            <button
-              type="button"
-              onClick={() => handleHeaderNavigate('backoffice')}
-              className="hover:text-[#F4F2EC] transition-colors"
-            >
-              Backoffice
-            </button>
+            {store.isAdmin && (
+              <button
+                type="button"
+                onClick={() => handleHeaderNavigate('backoffice')}
+                className="hover:text-[#F4F2EC] transition-colors"
+              >
+                Backoffice
+              </button>
+            )}
           </div>
         </div>
       </footer>

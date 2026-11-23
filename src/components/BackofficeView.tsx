@@ -126,6 +126,10 @@ export function BackofficeView({
     setBackofficeMsg('Novo jogo adicionado ao calendário da App de Adeptos.');
   };
 
+  if (!isAdmin || !user) {
+    return null;
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6">
       <section id="backoffice" aria-labelledby="backoffice-heading" className="space-y-6">
@@ -146,9 +150,7 @@ export function BackofficeView({
               Backoffice de Resultados e Gestão
             </h1>
             <p className="text-sm text-[#A3A6AE]">
-              {isAdmin
-                ? `Sessão de Direção ativa (${user?.email}) — alterações sincronizadas na nuvem Firebase e na App.`
-                : 'Modo de demonstração imediata ativo — as alterações atualizam o Match Center da App em direto.'}
+              Sessão de Dono do Clube ativa ({user.email}) — alterações sincronizadas na nuvem Firebase e na App.
             </p>
           </div>
 
