@@ -4,12 +4,13 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FanAppView } from './components/FanAppView';
 import { Header } from './components/Header';
 import { useClubStore } from './services/clubStore';
-import { AppMode, FanTab } from './types';
+import { AppMode, BackofficeTab, FanTab } from './types';
 
 function ClubFanApp() {
   const store = useClubStore();
   const [mode, setMode] = useState<AppMode>('fan');
   const [fanTab, setFanTab] = useState<FanTab>('matches');
+  const [backofficeTab, setBackofficeTab] = useState<BackofficeTab>('matches');
 
   useEffect(() => {
     if (mode === 'backoffice' && !store.isAdmin) {
@@ -18,10 +19,16 @@ function ClubFanApp() {
   }, [mode, store.isAdmin]);
 
   const handleHeaderNavigate = useCallback(
-    (target: 'fan' | 'shop' | 'gallery' | 'backoffice') => {
+    (target: 'fan' | 'squad' | 'shop' | 'gallery' | 'backoffice') => {
       if (target === 'fan') {
         setMode('fan');
         setFanTab('matches');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (target === 'squad') {
+        setMode('fan');
+        setFanTab('squad');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -40,6 +47,7 @@ function ClubFanApp() {
       if (!store.isAdmin) {
         return;
       }
+      setBackofficeTab('matches');
       setMode('backoffice');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
@@ -71,10 +79,20 @@ function ClubFanApp() {
           <BackofficeView
             user={store.user}
             isAdmin={store.isAdmin}
+            initialTab={backofficeTab}
             matches={store.matches}
+            players={store.players}
+            highlightsByMatch={store.highlightsByMatch}
             reservations={store.reservations}
             onUpdateMatch={store.updateMatch}
             onAddMatch={store.addMatch}
+            onDeleteMatch={store.deleteMatch}
+            onUpsertPlayer={store.upsertPlayer}
+            onRemovePlayer={store.removePlayer}
+            onSaveHighlightFeed={store.saveHighlightFeed}
+            onAddHighlightClip={store.addHighlightClip}
+            onDeleteHighlightClip={store.deleteHighlightClip}
+            onImportSportVideoClips={store.importSportVideoClips}
             onUpdateReservationStatus={store.updateReservationStatus}
             onSwitchToFanApp={() => {
               setMode('fan');
@@ -88,6 +106,8 @@ function ClubFanApp() {
             isAdmin={store.isAdmin}
             onTabChange={setFanTab}
             matches={store.matches}
+            players={store.players}
+            highlightsByMatch={store.highlightsByMatch}
             userVotes={store.userVotes}
             baseMvpTallies={store.baseMvpTallies}
             reservations={store.reservations}
@@ -95,8 +115,9 @@ function ClubFanApp() {
             onCastMvpVote={store.castMvpVote}
             onCreateReservation={store.createMerchReservation}
             onTogglePhotoApplause={store.togglePhotoApplause}
-            onOpenBackoffice={() => {
+            onOpenBackoffice={(tab = 'matches') => {
               if (!store.isAdmin) return;
+              setBackofficeTab(tab);
               setMode('backoffice');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
@@ -121,6 +142,13 @@ function ClubFanApp() {
               className="hover:text-[#F4F2EC] transition-colors"
             >
               Match Center
+            </button>
+            <button
+              type="button"
+              onClick={() => handleHeaderNavigate('squad')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Plantel
             </button>
             <button
               type="button"

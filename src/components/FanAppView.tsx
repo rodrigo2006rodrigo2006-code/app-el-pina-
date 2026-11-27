@@ -5,6 +5,7 @@ import {
   Camera,
   Clock,
   ExternalLink,
+  Film,
   MapPin,
   Music,
   Pause,
@@ -12,26 +13,27 @@ import {
   RotateCcw,
   ShoppingBag,
   Trophy,
+  Users,
   Check,
 } from 'lucide-react';
 import {
   CHANT_TRACKS,
-  CLUB_CREST_URL,
   COACH_INFO,
   HUDDLE_PHOTO_URL,
   MERCH_ITEMS,
   SOCCA_S2_STANDINGS,
-  SQUAD_PLAYERS,
   TEAM_PHOTOS,
 } from '../data/seedData';
 import {
   FanTab,
   Locality,
+  MatchHighlightFeed,
   MatchItem,
   MerchItem,
   MerchReservation,
   MerchSize,
   PickupLocality,
+  Player,
 } from '../types';
 import {
   calculateCountdownParts,
@@ -46,8 +48,11 @@ import {
   validateMerchReservation,
 } from '../utils/clubLogic';
 import { StadiumChantSynth } from '../utils/chantSynth';
+import { MatchHighlightsSection } from './MatchHighlightsSection';
 import { PhotoLightbox } from './PhotoLightbox';
 import { ResilientImage } from './ResilientImage';
+import { SquadRosterSection } from './SquadRosterSection';
+import { TeamBadge } from './TeamBadge';
 import { TeamGallerySection } from './TeamGallerySection';
 
 interface FanAppViewProps {
@@ -55,6 +60,8 @@ interface FanAppViewProps {
   isAdmin: boolean;
   onTabChange: (tab: FanTab) => void;
   matches: MatchItem[];
+  players: Player[];
+  highlightsByMatch: Record<string, MatchHighlightFeed>;
   userVotes: Record<string, string>;
   baseMvpTallies: Record<string, Record<string, number>>;
   reservations: MerchReservation[];
@@ -71,7 +78,7 @@ interface FanAppViewProps {
     pickupLocality: PickupLocality;
   }) => Promise<MerchReservation>;
   onTogglePhotoApplause: (photoId: string) => void;
-  onOpenBackoffice: () => void;
+  onOpenBackoffice: (tab?: 'matches' | 'squad') => void;
 }
 
 const LOCALITY_FILTERS: Array<'Todos' | Locality> = [
@@ -95,6 +102,8 @@ export function FanAppView({
   isAdmin,
   onTabChange,
   matches,
+  players,
+  highlightsByMatch,
   userVotes,
   baseMvpTallies,
   reservations,
@@ -107,8 +116,16 @@ export function FanAppView({
   // Match Center state
   const [localityFilter, setLocalityFilter] = useState<'Todos' | Locality>('Todos');
   const [previewLightboxIndex, setPreviewLightboxIndex] = useState<number | null>(null);
+  const [selectedHighlightMatchId, setSelectedHighlightMatchId] = useState<string>('sq-j9');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const previewPhotos = useMemo(() => TEAM_PHOTOS.slice(0, 4), []);
+
+  const handleOpenMatchHighlights = (matchId: string) => {
+    setSelectedHighlightMatchId(matchId);
+    window.setTimeout(() => {
+      document.getElementById('match-highlights')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
+  };
 
   // MVP Voting state
   const votableMatches = useMemo(
@@ -124,7 +141,6 @@ export function FanAppView({
   // Zona de Cânticos state
   const synthRef = useRef<StadiumChantSynth | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [selectedTrackId, setSelectedTrackId] = useState<string>(CHANT_TRACKS[0].id);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentSec, setCurrentSec] = useState(0);
   const [audioDuration, setAudioDuration] = useState<number | null>(null);
@@ -139,10 +155,7 @@ export function FanAppView({
   const [shopError, setShopError] = useState<string | null>(null);
   const [shopSuccess, setShopSuccess] = useState<string | null>(null);
 
-  const selectedTrack = useMemo(
-    () => CHANT_TRACKS.find((t) => t.id === selectedTrackId) || CHANT_TRACKS[0],
-    [selectedTrackId],
-  );
+  const selectedTrack = CHANT_TRACKS[0];
   const effectiveDuration = selectedTrack.audioUrl && audioDuration ? audioDuration : selectedTrack.durationSec;
 
   useEffect(() => {
@@ -213,11 +226,11 @@ export function FanAppView({
       'nuno-pinheiro': 7,
     };
     return calculateMvpStandings(
-      SQUAD_PLAYERS,
+      players,
       baseTallies,
       userVotes[selectedMvpMatchId],
     );
-  }, [baseMvpTallies, selectedMvpMatchId, userVotes]);
+  }, [baseMvpTallies, players, selectedMvpMatchId, userVotes]);
 
   const filteredMvpStandings = useMemo(() => {
     if (positionFilter === 'Todos') return mvpStandings;
@@ -270,18 +283,6 @@ export function FanAppView({
     );
   };
 
-  const handleSelectTrack = (trackId: string) => {
-    synthRef.current?.stop();
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-    }
-    setIsPlaying(false);
-    setCurrentSec(0);
-    setAudioDuration(null);
-    setSelectedTrackId(trackId);
-  };
-
   const handleSeek = (sec: number) => {
     const clamped = Math.max(0, Math.min(sec, effectiveDuration));
     setCurrentSec(clamped);
@@ -306,11 +307,10 @@ export function FanAppView({
 
     synthRef.current?.stop();
     if (isPlaying && synthRef.current) {
-      const track = CHANT_TRACKS.find((t) => t.id === selectedTrackId) || CHANT_TRACKS[0];
       synthRef.current.start(
-        track.melodyNotes,
-        track.bpm,
-        track.durationSec,
+        selectedTrack.melodyNotes,
+        selectedTrack.bpm,
+        selectedTrack.durationSec,
         0,
         (sec) => setCurrentSec(sec),
         () => {
@@ -406,6 +406,20 @@ export function FanAppView({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'squad'}
+              onClick={() => onTabChange('squad')}
+              className={`px-4 py-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
+                activeTab === 'squad'
+                  ? 'bg-[#D4AF37] text-[#0B0C0E]'
+                  : 'text-[#A3A6AE] hover:text-[#F4F2EC]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" aria-hidden="true" />
+              Plantel
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'mvp'}
               onClick={() => onTabChange('mvp')}
               className={`px-4 py-2 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 flex items-center gap-2 ${
@@ -466,7 +480,7 @@ export function FanAppView({
             {isAdmin && (
               <button
                 type="button"
-                onClick={onOpenBackoffice}
+                onClick={() => onOpenBackoffice(activeTab === 'squad' ? 'squad' : 'matches')}
                 className="hidden sm:inline-flex items-center gap-1.5 text-[#D4AF37] hover:text-[#E5C158] font-medium whitespace-nowrap shrink-0"
               >
                 Atualizar no Backoffice
@@ -528,11 +542,21 @@ export function FanAppView({
                     <span className="text-[#A3A6AE] font-normal">{nextScheduledMatch.competition}</span>
                   </div>
 
-                  <p className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
-                    {formatScoreLine(nextScheduledMatch).homeTeam}{' '}
-                    <span className="text-[#D4AF37]">vs</span>{' '}
-                    {formatScoreLine(nextScheduledMatch).awayTeam}
-                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                    <span className="inline-flex items-center gap-2.5">
+                      <TeamBadge teamName={formatScoreLine(nextScheduledMatch).homeTeam} size="md" />
+                      <span className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
+                        {formatScoreLine(nextScheduledMatch).homeTeam}
+                      </span>
+                    </span>
+                    <span className="font-display text-xl sm:text-2xl font-bold text-[#D4AF37]">vs</span>
+                    <span className="inline-flex items-center gap-2.5">
+                      <TeamBadge teamName={formatScoreLine(nextScheduledMatch).awayTeam} size="md" />
+                      <span className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
+                        {formatScoreLine(nextScheduledMatch).awayTeam}
+                      </span>
+                    </span>
+                  </div>
 
                   <div className="inline-flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 rounded-xl bg-[#0B0C0E] border border-[#D4AF37]/30 text-xs sm:text-sm">
                     <span className="inline-flex items-center gap-2 font-semibold text-[#F4F2EC]">
@@ -610,16 +634,9 @@ export function FanAppView({
                     <span>{formatMatchDatePt(featuredMatch.dateIso)}</span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-4 sm:gap-6">
+                  <div className="flex flex-wrap items-center gap-3.5 sm:gap-5">
                     <div className="flex items-center gap-3">
-                      <span className="w-12 h-12 rounded-full bg-white p-1 border border-[#D4AF37]/80 flex items-center justify-center overflow-hidden shrink-0">
-                        <ResilientImage
-                          src={CLUB_CREST_URL}
-                          alt="Emblema El Pina d'Or FC"
-                          className="w-full h-full object-contain"
-                          fallbackLabel="EP"
-                        />
-                      </span>
+                      <TeamBadge teamName={formatScoreLine(featuredMatch).homeTeam} size="lg" />
                       <span className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
                         {formatScoreLine(featuredMatch).homeTeam}
                       </span>
@@ -632,9 +649,12 @@ export function FanAppView({
                       {formatScoreLine(featuredMatch).scoreLabel}
                     </span>
 
-                    <span className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
-                      {formatScoreLine(featuredMatch).awayTeam}
-                    </span>
+                    <div className="flex items-center gap-3">
+                      <TeamBadge teamName={formatScoreLine(featuredMatch).awayTeam} size="lg" />
+                      <span className="font-display text-2xl sm:text-3xl font-bold text-[#F4F2EC]">
+                        {formatScoreLine(featuredMatch).awayTeam}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="pt-2 flex flex-wrap items-center gap-3">
@@ -648,6 +668,17 @@ export function FanAppView({
                         className="min-h-[44px] px-5 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0C0E] text-sm font-semibold hover:bg-[#E5C158] transition-colors whitespace-nowrap shrink-0"
                       >
                         Votar no Homem do Jogo
+                      </button>
+                    )}
+                    {(highlightsByMatch[featuredMatch.id]?.clips.length ||
+                      highlightsByMatch[featuredMatch.id]?.sportVideoUrl) && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenMatchHighlights(featuredMatch.id)}
+                        className="min-h-[44px] px-4 py-2.5 rounded-lg bg-[#1C1F26] text-[#F4F2EC] border border-[#D4AF37]/40 hover:border-[#D4AF37] text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <Film className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
+                        Melhores Momentos
                       </button>
                     )}
                     <a
@@ -709,10 +740,21 @@ export function FanAppView({
                       </div>
 
                       <div className="flex items-center justify-between gap-4">
-                        <div className="space-y-0.5 min-w-0">
-                          <p className="font-display text-xl font-bold text-[#F4F2EC] truncate">
-                            {line.homeTeam} vs {line.awayTeam}
-                          </p>
+                        <div className="space-y-2 min-w-0">
+                          <div className="flex flex-col gap-1.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TeamBadge teamName={line.homeTeam} size="sm" />
+                              <span className="font-display text-lg sm:text-xl font-bold text-[#F4F2EC] truncate">
+                                {line.homeTeam}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2 min-w-0">
+                              <TeamBadge teamName={line.awayTeam} size="sm" />
+                              <span className="font-display text-lg sm:text-xl font-bold text-[#F4F2EC] truncate">
+                                {line.awayTeam}
+                              </span>
+                            </div>
+                          </div>
                           <p className="text-xs text-[#A3A6AE] truncate">
                             {match.competition}
                           </p>
@@ -732,6 +774,19 @@ export function FanAppView({
                         <span className="truncate">{match.venueAddress}</span>
                       </div>
                       <div className="flex items-center gap-3 shrink-0">
+                        {(highlightsByMatch[match.id]?.clips.length ||
+                          highlightsByMatch[match.id]?.sportVideoUrl) && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenMatchHighlights(match.id)}
+                            className="text-[#D4AF37] hover:text-[#E5C158] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Film className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              Momentos ({highlightsByMatch[match.id]?.clips.length ?? 0})
+                            </span>
+                          </button>
+                        )}
                         <a
                           href={getDirectionsUrl(match.venueAddress)}
                           target="_blank"
@@ -758,6 +813,14 @@ export function FanAppView({
                 );
               })}
             </div>
+
+            {/* Official Match Highlights (Sport.Video) */}
+            <MatchHighlightsSection
+              matches={matches}
+              highlightsByMatch={highlightsByMatch}
+              selectedMatchId={selectedHighlightMatchId}
+              onSelectMatchId={setSelectedHighlightMatchId}
+            />
 
             {/* League Classification Table (Socca Qualifying Porto S2) */}
             <div className="pt-6 border-t border-white/10 space-y-4">
@@ -811,7 +874,10 @@ export function FanAppView({
                               row.isClub ? 'text-[#F4F2EC] font-semibold' : 'text-[#F4F2EC]/90'
                             }`}
                           >
-                            {row.teamName}
+                            <div className="flex items-center gap-2.5 min-w-[160px]">
+                              <TeamBadge teamName={row.teamName} size="xs" />
+                              <span>{row.teamName}</span>
+                            </div>
                           </td>
                           <td className="py-2.5 px-2.5 text-center font-mono tabular-nums">
                             {row.played}
@@ -930,7 +996,7 @@ export function FanAppView({
                   Homem do Jogo &amp; Plantel
                 </h1>
                 <p className="text-sm text-[#A3A6AE]">
-                  Vota no jogador mais decisivo entre os {SQUAD_PLAYERS.length} atletas do plantel · {COACH_INFO.role}: {COACH_INFO.name}.
+                  Vota no jogador mais decisivo entre os {players.length} atletas do plantel · {COACH_INFO.role}: {COACH_INFO.name}.
                 </p>
               </div>
 
@@ -952,13 +1018,16 @@ export function FanAppView({
                         setSelectedMvpMatchId(m.id);
                         setVoteFeedback(null);
                       }}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                      className={`min-h-[40px] px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-2 ${
                         selectedMvpMatchId === m.id
                           ? 'bg-[#D4AF37] text-[#0B0C0E] border-[#D4AF37]'
                           : 'bg-[#14161B] text-[#A3A6AE] border-white/10 hover:text-[#F4F2EC]'
                       }`}
                     >
-                      {stageTag} · {m.opponent}
+                      <TeamBadge teamName={m.opponent} size="xs" />
+                      <span>
+                        {stageTag} · {m.opponent}
+                      </span>
                     </button>
                   );
                 })}
@@ -967,17 +1036,27 @@ export function FanAppView({
 
             {activeMvpMatch && (
               <div className="bg-[#14161B] border border-white/10 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <p className="text-xs text-[#A3A6AE]">
                     {activeMvpMatch.competition} · {formatMatchDatePt(activeMvpMatch.dateIso)}
                   </p>
-                  <p className="font-display text-2xl font-bold text-[#F4F2EC]">
-                    {formatScoreLine(activeMvpMatch).homeTeam}{' '}
-                    <span className="font-mono text-[#D4AF37] tabular-nums">
+                  <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                    <span className="inline-flex items-center gap-2">
+                      <TeamBadge teamName={formatScoreLine(activeMvpMatch).homeTeam} size="md" />
+                      <span className="font-display text-2xl font-bold text-[#F4F2EC]">
+                        {formatScoreLine(activeMvpMatch).homeTeam}
+                      </span>
+                    </span>
+                    <span className="font-mono text-2xl font-bold text-[#D4AF37] tabular-nums">
                       {formatScoreLine(activeMvpMatch).scoreLabel}
-                    </span>{' '}
-                    {formatScoreLine(activeMvpMatch).awayTeam}
-                  </p>
+                    </span>
+                    <span className="inline-flex items-center gap-2">
+                      <TeamBadge teamName={formatScoreLine(activeMvpMatch).awayTeam} size="md" />
+                      <span className="font-display text-2xl font-bold text-[#F4F2EC]">
+                        {formatScoreLine(activeMvpMatch).awayTeam}
+                      </span>
+                    </span>
+                  </div>
                 </div>
                 <div className="text-right">
                   <p className="font-mono text-lg font-semibold text-[#F4F2EC] tabular-nums">
@@ -1034,8 +1113,23 @@ export function FanAppView({
                   >
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="w-12 h-12 rounded-xl bg-[#0B0C0E] border border-white/10 flex items-center justify-center font-display text-2xl font-bold text-[#D4AF37] tabular-nums shrink-0">
-                          {entry.player.number > 0 ? entry.player.number : '—'}
+                        <div className="relative w-14 h-14 rounded-xl bg-[#0B0C0E] border border-white/10 flex items-center justify-center font-display text-2xl font-bold text-[#D4AF37] tabular-nums shrink-0 overflow-hidden">
+                          {entry.player.photoUrl ? (
+                            <>
+                              <img
+                                src={entry.player.photoUrl}
+                                alt={entry.player.name}
+                                className="w-full h-full object-cover object-top"
+                              />
+                              {entry.player.number > 0 && (
+                                <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-[#0B0C0E]/85 text-[10px] font-mono font-bold text-[#D4AF37] leading-tight">
+                                  #{entry.player.number}
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span>{entry.player.number > 0 ? entry.player.number : '—'}</span>
+                          )}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -1049,6 +1143,7 @@ export function FanAppView({
                           <p className="text-xs text-[#A3A6AE]">
                             {entry.player.position}
                             {entry.player.number > 0 ? ` · Dorsal #${entry.player.number}` : ''}
+                            {entry.player.nickname ? ` · "${entry.player.nickname}"` : ''}
                           </p>
                         </div>
                       </div>
@@ -1114,22 +1209,22 @@ export function FanAppView({
                 id="chants-heading"
                 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F2EC] text-balance"
               >
-                Zona de Cânticos Oficiais
+                Hino Oficial do Clube
               </h1>
               <p className="text-sm text-[#A3A6AE]">
-                Ouve a cadência do bombo e decora as letras antes de entrares no campo.
+                Ouve o hino oficial do El Pina d&apos;Or FC e acompanha a letra sincronizada antes de entrares em campo.
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Embedded Player */}
-              <div className="lg:col-span-7 bg-[#14161B] border border-white/10 rounded-2xl overflow-hidden">
-                <div className="relative h-40 sm:h-48 w-full overflow-hidden bg-[#0B0C0E]">
+              {/* Official Anthem Player */}
+              <div className="lg:col-span-6 bg-[#14161B] border border-white/10 rounded-2xl overflow-hidden">
+                <div className="relative h-48 sm:h-56 w-full overflow-hidden bg-[#0B0C0E]">
                   <ResilientImage
                     src={HUDDLE_PHOTO_URL}
                     alt="Equipa do El Pina d'Or FC reunida em roda antes da partida"
                     className="w-full h-full object-cover object-top"
-                    fallbackLabel="Zona de Cânticos"
+                    fallbackLabel="Hino Oficial"
                   />
                   <div
                     aria-hidden="true"
@@ -1242,75 +1337,41 @@ export function FanAppView({
                       </div>
                     </div>
                   </div>
-
-                  {/* Synchronized Lyrics */}
-                  <div className="pt-5 border-t border-white/10 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-medium text-[#A3A6AE]">
-                        Letra Sincronizada para a Bancada
-                      </p>
-                      <p className="text-[11px] text-[#A3A6AE]/80">
-                        Toca num verso para saltar no áudio
-                      </p>
-                    </div>
-                    <div className="space-y-1.5 max-h-80 overflow-y-auto pr-2">
-                      {selectedTrack.lyrics.map((line, index) => {
-                        const active = index === activeLyricIndex && (isPlaying || currentSec > 0);
-                        return (
-                          <button
-                            key={`${line.timeSec}-${index}`}
-                            type="button"
-                            onClick={() => handleSeek(line.timeSec)}
-                            className={`w-full text-left py-1.5 px-2.5 rounded-lg text-base sm:text-lg leading-snug transition-colors flex items-baseline gap-3 ${
-                              active
-                                ? 'bg-[#D4AF37]/10 text-[#D4AF37] font-semibold'
-                                : 'text-[#F4F2EC]/80 hover:text-[#F4F2EC] hover:bg-white/5'
-                            }`}
-                          >
-                            <span className="font-mono text-xs text-[#A3A6AE] tabular-nums shrink-0">
-                              {formatTimer(line.timeSec)}
-                            </span>
-                            <span>{line.text}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
                 </div>
               </div>
 
-              {/* Track List */}
-              <div className="lg:col-span-5 space-y-3">
-                <h3 className="text-sm font-semibold text-[#F4F2EC]">
-                  Repertório Oficial do Clube
-                </h3>
-                {CHANT_TRACKS.map((track, idx) => {
-                  const isSelected = track.id === selectedTrackId;
-                  return (
-                    <button
-                      key={track.id}
-                      type="button"
-                      onClick={() => handleSelectTrack(track.id)}
-                      className={`w-full text-left p-4 rounded-xl border transition-colors flex items-center justify-between gap-4 min-h-[64px] ${
-                        isSelected
-                          ? 'bg-[#14161B] border-[#D4AF37]'
-                          : 'bg-[#14161B]/60 border-white/10 hover:border-white/25'
-                      }`}
-                    >
-                      <div className="space-y-0.5 min-w-0">
-                        <p className="font-display text-lg font-bold text-[#F4F2EC] truncate">
-                          0{idx + 1}. {track.title}
-                        </p>
-                        <p className="text-xs text-[#A3A6AE] truncate">
-                          {track.origin} · {track.audioUrl ? 'Áudio Oficial' : `${track.bpm} BPM`}
-                        </p>
-                      </div>
-                      <span className="font-mono text-xs text-[#D4AF37] tabular-nums shrink-0">
-                        {formatTimer(track.durationSec)}
-                      </span>
-                    </button>
-                  );
-                })}
+              {/* Synchronized Lyrics */}
+              <div className="lg:col-span-6 bg-[#14161B] border border-white/10 rounded-2xl p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+                  <p className="text-sm font-semibold text-[#F4F2EC]">
+                    Letra Sincronizada para a Bancada
+                  </p>
+                  <p className="text-xs text-[#A3A6AE]">
+                    Toca num verso para saltar no áudio
+                  </p>
+                </div>
+                <div className="space-y-1.5 max-h-[420px] overflow-y-auto pr-2">
+                  {selectedTrack.lyrics.map((line, index) => {
+                    const active = index === activeLyricIndex && (isPlaying || currentSec > 0);
+                    return (
+                      <button
+                        key={`${line.timeSec}-${index}`}
+                        type="button"
+                        onClick={() => handleSeek(line.timeSec)}
+                        className={`w-full text-left py-2 px-3 rounded-lg text-base sm:text-lg leading-snug transition-colors flex items-baseline gap-3 ${
+                          active
+                            ? 'bg-[#D4AF37]/10 text-[#D4AF37] font-semibold'
+                            : 'text-[#F4F2EC]/80 hover:text-[#F4F2EC] hover:bg-white/5'
+                        }`}
+                      >
+                        <span className="font-mono text-xs text-[#A3A6AE] tabular-nums shrink-0">
+                          {formatTimer(line.timeSec)}
+                        </span>
+                        <span>{line.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </section>
@@ -1560,12 +1621,22 @@ export function FanAppView({
             onToggleApplause={onTogglePhotoApplause}
           />
         )}
+
+        {/* TAB 6: ZONA DEDICADA AO PLANTEL */}
+        {activeTab === 'squad' && (
+          <SquadRosterSection
+            players={players}
+            isAdmin={isAdmin}
+            onNavigateMvp={() => onTabChange('mvp')}
+            onOpenBackofficeSquad={() => onOpenBackoffice('squad')}
+          />
+        )}
       </div>
 
       {/* Mobile Fixed Bottom Thumb-Zone Navigation (height 56px + top 56px = 112px <= 15% of 844px) */}
       <nav
         aria-label="Navegação rápida da app"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#0B0C0E]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#0B0C0E]/95 backdrop-blur-md border-t border-white/10 grid grid-cols-6 items-center"
       >
         <button
           type="button"
@@ -1574,8 +1645,18 @@ export function FanAppView({
             activeTab === 'matches' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
           }`}
         >
-          <Calendar className="w-5 h-5" aria-hidden="true" />
+          <Calendar className="w-4 h-4" aria-hidden="true" />
           <span>Jogos</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onTabChange('squad')}
+          className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            activeTab === 'squad' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
+          }`}
+        >
+          <Users className="w-4 h-4" aria-hidden="true" />
+          <span>Plantel</span>
         </button>
         <button
           type="button"
@@ -1584,7 +1665,7 @@ export function FanAppView({
             activeTab === 'mvp' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
           }`}
         >
-          <Trophy className="w-5 h-5" aria-hidden="true" />
+          <Trophy className="w-4 h-4" aria-hidden="true" />
           <span>MVP</span>
         </button>
         <button
@@ -1594,7 +1675,7 @@ export function FanAppView({
             activeTab === 'chants' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
           }`}
         >
-          <Music className="w-5 h-5" aria-hidden="true" />
+          <Music className="w-4 h-4" aria-hidden="true" />
           <span>Cânticos</span>
         </button>
         <button
@@ -1604,7 +1685,7 @@ export function FanAppView({
             activeTab === 'shop' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
           }`}
         >
-          <ShoppingBag className="w-5 h-5" aria-hidden="true" />
+          <ShoppingBag className="w-4 h-4" aria-hidden="true" />
           <span>Loja</span>
         </button>
         <button
@@ -1614,7 +1695,7 @@ export function FanAppView({
             activeTab === 'gallery' ? 'text-[#D4AF37]' : 'text-[#A3A6AE]'
           }`}
         >
-          <Camera className="w-5 h-5" aria-hidden="true" />
+          <Camera className="w-4 h-4" aria-hidden="true" />
           <span>Galeria</span>
         </button>
       </nav>

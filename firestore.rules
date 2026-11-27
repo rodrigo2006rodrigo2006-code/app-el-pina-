@@ -58,6 +58,66 @@ service cloud.firestore {
       data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
     }
 
+    function isValidPlayer(data) {
+      return data.keys().hasAll([
+        'number', 'name', 'position', 'highlights', 'gamesPlayed',
+        'goals', 'assists', 'mvpAwards', 'active', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'number', 'name', 'nickname', 'position', 'neighborhood',
+        'highlights', 'photoUrl', 'gamesPlayed', 'goals', 'assists', 'mvpAwards',
+        'active', 'updatedAt'
+      ]) &&
+      data.number is int && data.number >= 0 && data.number <= 99 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+      (!('nickname' in data) || (data.nickname is string && data.nickname.size() <= 40)) &&
+      data.position in ['Guarda-Redes', 'Defesa', 'Ala', 'Médio', 'Avançado'] &&
+      (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 60)) &&
+      data.highlights is string && data.highlights.size() >= 2 && data.highlights.size() <= 140 &&
+      (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 60000)) &&
+      data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 999 &&
+      data.goals is int && data.goals >= 0 && data.goals <= 999 &&
+      data.assists is int && data.assists >= 0 && data.assists <= 999 &&
+      data.mvpAwards is int && data.mvpAwards >= 0 && data.mvpAwards <= 999 &&
+      data.active is bool &&
+      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidHighlightFeed(data) {
+      return data.keys().hasAll([
+        'matchId', 'sportVideoGameId', 'sportVideoUrl', 'posterUrl', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'matchId', 'sportVideoGameId', 'sportVideoUrl', 'posterUrl', 'updatedAt'
+      ]) &&
+      isValidId(data.matchId) &&
+      data.sportVideoGameId is string && data.sportVideoGameId.size() <= 32 &&
+      data.sportVideoUrl is string && data.sportVideoUrl.size() >= 8 && data.sportVideoUrl.size() <= 500 &&
+      data.posterUrl is string && data.posterUrl.size() <= 500 &&
+      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
+    }
+
+    function isValidHighlightClip(data) {
+      return data.keys().hasAll([
+        'matchId', 'action', 'minute', 'scoreLabel', 'teamLabel',
+        'isClub', 'durationSec', 'playbackUrl', 'thumbnailUrl', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'matchId', 'action', 'minute', 'scoreLabel', 'teamLabel',
+        'isClub', 'durationSec', 'playbackUrl', 'thumbnailUrl', 'createdAt'
+      ]) &&
+      isValidId(data.matchId) &&
+      data.action in ['Goal', 'Chance', 'Special'] &&
+      data.minute is int && data.minute >= 0 && data.minute <= 180 &&
+      data.scoreLabel is string && data.scoreLabel.size() >= 1 && data.scoreLabel.size() <= 20 &&
+      data.teamLabel is string && data.teamLabel.size() >= 2 && data.teamLabel.size() <= 80 &&
+      data.isClub is bool &&
+      data.durationSec is int && data.durationSec >= 3 && data.durationSec <= 600 &&
+      data.playbackUrl is string && data.playbackUrl.size() >= 5 && data.playbackUrl.size() <= 500 &&
+      data.thumbnailUrl is string && data.thumbnailUrl.size() <= 500 &&
+      data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
+    }
+
     function isValidMvpVote(data) {
       return data.keys().hasAll(['matchId', 'playerId', 'voterUid', 'voterName', 'createdAt']) &&
         data.keys().hasOnly(['matchId', 'playerId', 'voterUid', 'voterName', 'createdAt']) &&
@@ -105,6 +165,46 @@ service cloud.firestore {
         ])
       );
       allow delete: if isAdmin() && isValidId(matchId);
+    }
+
+    match /players/{playerId} {
+      allow get: if isValidId(playerId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(playerId) && isValidPlayer(incoming());
+      allow update: if isAdmin() && isValidId(playerId) && isValidPlayer(incoming()) && (
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'number', 'name', 'nickname', 'position', 'neighborhood',
+          'highlights', 'photoUrl', 'gamesPlayed', 'goals', 'assists', 'mvpAwards',
+          'active', 'updatedAt'
+        ])
+      );
+      allow delete: if isAdmin() && isValidId(playerId);
+    }
+
+    match /highlightFeeds/{matchId} {
+      allow get: if isValidId(matchId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(matchId) && isValidHighlightFeed(incoming()) && incoming().matchId == matchId;
+      allow update: if isAdmin() && isValidId(matchId) && isValidHighlightFeed(incoming()) &&
+        incoming().matchId == existing().matchId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'sportVideoGameId', 'sportVideoUrl', 'posterUrl', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(matchId);
+    }
+
+    match /highlightClips/{clipId} {
+      allow get: if isValidId(clipId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(clipId) && isValidHighlightClip(incoming());
+      allow update: if isAdmin() && isValidId(clipId) && isValidHighlightClip(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().matchId == existing().matchId &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'action', 'minute', 'scoreLabel', 'teamLabel', 'isClub',
+          'durationSec', 'playbackUrl', 'thumbnailUrl'
+        ]);
+      allow delete: if isAdmin() && isValidId(clipId);
     }
 
     match /mvpVotes/{voteId} {

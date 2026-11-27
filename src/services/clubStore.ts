@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   User,
   onAuthStateChanged,
@@ -7,10 +7,13 @@ import {
 } from 'firebase/auth';
 import {
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
+  query,
   setDoc,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
@@ -21,21 +24,48 @@ import {
   handleFirestoreError,
   testConnection,
 } from '../firebase';
+import { MATCH_HIGHLIGHTS } from '../data/matchHighlights';
 import {
   SEED_MATCHES,
   SEED_MVP_TALLIES,
   SEED_RESERVATIONS,
+  SQUAD_PLAYERS,
 } from '../data/seedData';
 import {
+  HighlightAction,
+  HighlightClip,
+  Locality,
+  MatchHighlightFeed,
   MatchItem,
   MatchStatus,
   MerchReservation,
+  Player,
+  PlayerPosition,
+  RemoteHighlightClip,
+  RemoteHighlightFeed,
   ReservationStatus,
 } from '../types';
-import { isClubOwner } from '../utils/clubLogic';
+import {
+  HighlightClipInput,
+  VALID_PLAYER_POSITIONS,
+  ValidatedSquadPlayer,
+  isClubOwner,
+  mergeHighlightsWithRemote,
+  mergeMatchesWithRemote,
+  mergePlayersWithRemote,
+  parseSportVideoGameId,
+  slugifyPlayerId,
+  validateHighlightClipInput,
+  validateHighlightFeedInput,
+} from '../utils/clubLogic';
 
 const STORAGE_KEYS = {
-  matches: 'el_pina_matches_v3',
+  matchesLocal: 'el_pina_matches_overrides_v4',
+  deletedMatchIds: 'el_pina_deleted_matches_v4',
+  playersLocal: 'el_pina_players_overrides_v4',
+  feedsLocal: 'el_pina_highlight_feeds_v4',
+  clipsLocal: 'el_pina_highlight_clips_v4',
+  deletedClipIds: 'el_pina_deleted_clips_v4',
   userVotes: 'el_pina_mvp_votes_v2',
   reservations: 'el_pina_reservations_v1',
   applaudedPhotos: 'el_pina_applauded_photos_v1',
@@ -59,21 +89,52 @@ function writeStorage<T>(key: string, value: T): void {
   }
 }
 
+function normalizePlayerPosition(pos: string): PlayerPosition {
+  if ((VALID_PLAYER_POSITIONS as readonly string[]).includes(pos)) {
+    return pos as PlayerPosition;
+  }
+  return 'Médio';
+}
+
 export function useClubStore() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseOnline, setFirebaseOnline] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [matches, setMatches] = useState<MatchItem[]>(() =>
-    readStorage<MatchItem[]>(STORAGE_KEYS.matches, SEED_MATCHES),
+  const [localMatches, setLocalMatches] = useState<Record<string, MatchItem>>(() =>
+    readStorage<Record<string, MatchItem>>(STORAGE_KEYS.matchesLocal, {}),
   );
+  const [deletedMatchIds, setDeletedMatchIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.deletedMatchIds, []),
+  );
+  const [remoteMatches, setRemoteMatches] = useState<MatchItem[]>([]);
+
+  const [localPlayers, setLocalPlayers] = useState<Record<string, Player>>(() =>
+    readStorage<Record<string, Player>>(STORAGE_KEYS.playersLocal, {}),
+  );
+  const [remotePlayers, setRemotePlayers] = useState<Player[]>([]);
+
+  const [localFeeds, setLocalFeeds] = useState<Record<string, RemoteHighlightFeed>>(() =>
+    readStorage<Record<string, RemoteHighlightFeed>>(STORAGE_KEYS.feedsLocal, {}),
+  );
+  const [remoteFeeds, setRemoteFeeds] = useState<RemoteHighlightFeed[]>([]);
+
+  const [localClips, setLocalClips] = useState<Record<string, RemoteHighlightClip>>(() =>
+    readStorage<Record<string, RemoteHighlightClip>>(STORAGE_KEYS.clipsLocal, {}),
+  );
+  const [remoteClips, setRemoteClips] = useState<RemoteHighlightClip[]>([]);
+  const [deletedClipIds, setDeletedClipIds] = useState<string[]>(() =>
+    readStorage<string[]>(STORAGE_KEYS.deletedClipIds, []),
+  );
+
   const [userVotes, setUserVotes] = useState<Record<string, string>>(() =>
     readStorage<Record<string, string>>(STORAGE_KEYS.userVotes, {}),
   );
-  const [reservations, setReservations] = useState<MerchReservation[]>(() =>
+  const [localReservations, setLocalReservations] = useState<MerchReservation[]>(() =>
     readStorage<MerchReservation[]>(STORAGE_KEYS.reservations, SEED_RESERVATIONS),
   );
+  const [remoteReservations, setRemoteReservations] = useState<MerchReservation[]>([]);
   const [applaudedPhotos, setApplaudedPhotos] = useState<Record<string, boolean>>(() =>
     readStorage<Record<string, boolean>>(STORAGE_KEYS.applaudedPhotos, {}),
   );
@@ -89,24 +150,19 @@ export function useClubStore() {
     return () => unsubAuth();
   }, []);
 
-  // Listen to public /matches collection in Firestore; seed if admin signs in and collection is empty
+  // Listen to public /matches collection in Firestore (merges cleanly on top of seed matches)
   useEffect(() => {
     const matchesPath = 'matches';
     const unsubMatches = onSnapshot(
       collection(db, matchesPath),
       (snapshot) => {
-        if (!snapshot.empty) {
-          const remoteMatches: MatchItem[] = snapshot.docs.map((d) => ({
-            id: d.id,
-            ...(d.data() as Omit<MatchItem, 'id'>),
-          }));
-          remoteMatches.sort((a, b) => a.dateIso.localeCompare(b.dateIso));
-          setMatches(remoteMatches);
-          writeStorage(STORAGE_KEYS.matches, remoteMatches);
-        }
+        const docs: MatchItem[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MatchItem, 'id'>),
+        }));
+        setRemoteMatches(docs);
       },
       (error) => {
-        // Only log cleanly if offline/unconfigured; otherwise use structured Firestore error handler
         if (error.message.includes('offline')) {
           setFirebaseOnline(false);
         } else {
@@ -117,22 +173,142 @@ export function useClubStore() {
     return () => unsubMatches();
   }, []);
 
-  // Listen to user's own reservations & inquiries when authenticated
+  // Listen to public /players collection in Firestore
   useEffect(() => {
-    if (!authReady || !user) return;
-    const resPath = 'merchReservations';
-    const unsubRes = onSnapshot(
-      collection(db, resPath),
-      () => {
-        // Security rules isolate list queries to ownerUid == request.auth.uid;
-        // kept modular so admin or owner filtered queries can be attached cleanly.
+    const playersPath = 'players';
+    const unsubPlayers = onSnapshot(
+      collection(db, playersPath),
+      (snapshot) => {
+        const docs: Player[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Player, 'id'>),
+        }));
+        setRemotePlayers(docs);
       },
-      () => {
-        // Ignore unqueried list rejection when not using where(ownerUid)
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else {
+          handleFirestoreError(error, OperationType.LIST, playersPath);
+        }
+      },
+    );
+    return () => unsubPlayers();
+  }, []);
+
+  // Listen to public /highlightFeeds and /highlightClips collections in Firestore
+  useEffect(() => {
+    const feedsPath = 'highlightFeeds';
+    const unsubFeeds = onSnapshot(
+      collection(db, feedsPath),
+      (snapshot) => {
+        const docs: RemoteHighlightFeed[] = snapshot.docs.map((d) => ({
+          ...(d.data() as RemoteHighlightFeed),
+          matchId: d.id,
+        }));
+        setRemoteFeeds(docs);
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else {
+          handleFirestoreError(error, OperationType.LIST, feedsPath);
+        }
+      },
+    );
+
+    const clipsPath = 'highlightClips';
+    const unsubClips = onSnapshot(
+      collection(db, clipsPath),
+      (snapshot) => {
+        const docs: RemoteHighlightClip[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RemoteHighlightClip, 'id'>),
+        }));
+        setRemoteClips(docs);
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else {
+          handleFirestoreError(error, OperationType.LIST, clipsPath);
+        }
+      },
+    );
+
+    return () => {
+      unsubFeeds();
+      unsubClips();
+    };
+  }, []);
+
+  // Listen to merch reservations (full collection for owner, owner-scoped query for fans)
+  useEffect(() => {
+    if (!authReady || !user) {
+      setRemoteReservations([]);
+      return;
+    }
+    const resPath = 'merchReservations';
+    const targetQuery = isAdmin
+      ? collection(db, resPath)
+      : query(collection(db, resPath), where('ownerUid', '==', user.uid));
+
+    const unsubRes = onSnapshot(
+      targetQuery,
+      (snapshot) => {
+        const docs: MerchReservation[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<MerchReservation, 'id'>),
+        }));
+        setRemoteReservations(docs);
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else if (!error.message.includes('PERMISSION_DENIED')) {
+          handleFirestoreError(error, OperationType.LIST, resPath);
+        }
       },
     );
     return () => unsubRes();
-  }, [authReady, user]);
+  }, [authReady, isAdmin, user]);
+
+  const matches = useMemo(
+    () =>
+      mergeMatchesWithRemote(
+        SEED_MATCHES,
+        [...Object.values(localMatches), ...remoteMatches],
+        deletedMatchIds,
+      ),
+    [deletedMatchIds, localMatches, remoteMatches],
+  );
+
+  const players = useMemo(
+    () =>
+      mergePlayersWithRemote(SQUAD_PLAYERS, [
+        ...Object.values(localPlayers),
+        ...remotePlayers,
+      ]),
+    [localPlayers, remotePlayers],
+  );
+
+  const highlightsByMatch: Record<string, MatchHighlightFeed> = useMemo(
+    () =>
+      mergeHighlightsWithRemote(
+        MATCH_HIGHLIGHTS,
+        [...Object.values(localFeeds), ...remoteFeeds],
+        [...Object.values(localClips), ...remoteClips],
+        deletedClipIds,
+      ),
+    [deletedClipIds, localClips, localFeeds, remoteClips, remoteFeeds],
+  );
+
+  const reservations = useMemo(() => {
+    const byId = new Map<string, MerchReservation>();
+    for (const r of localReservations) byId.set(r.id, r);
+    for (const r of remoteReservations) byId.set(r.id, r);
+    return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [localReservations, remoteReservations]);
 
   const signInGoogle = useCallback(async () => {
     setAuthError(null);
@@ -157,39 +333,50 @@ export function useClubStore() {
         awayScore: number;
         status: MatchStatus;
         mvpVotingOpen: boolean;
+        opponent?: string;
+        competition?: string;
+        isHome?: boolean;
+        dateIso?: string;
+        venueName?: string;
+        venueAddress?: string;
+        locality?: Locality;
       },
     ) => {
+      const targetMatch = matches.find((m) => m.id === matchId);
+      if (!targetMatch) return;
+
       const updatedAt = new Date().toISOString();
-      setMatches((prev) => {
-        const next = prev.map((m) =>
-          m.id === matchId ? { ...m, ...updates, updatedAt } : m,
-        );
-        writeStorage(STORAGE_KEYS.matches, next);
+      const mergedMatch: MatchItem = {
+        ...targetMatch,
+        ...updates,
+        updatedAt,
+      };
+
+      setLocalMatches((prev) => {
+        const next = { ...prev, [matchId]: mergedMatch };
+        writeStorage(STORAGE_KEYS.matchesLocal, next);
         return next;
       });
 
       if (isAdmin && firebaseOnline) {
-        const targetMatch = matches.find((m) => m.id === matchId);
-        if (targetMatch) {
-          const payload = {
-            opponent: targetMatch.opponent,
-            competition: targetMatch.competition,
-            isHome: targetMatch.isHome,
-            dateIso: targetMatch.dateIso,
-            venueName: targetMatch.venueName,
-            venueAddress: targetMatch.venueAddress,
-            locality: targetMatch.locality,
-            homeScore: updates.homeScore,
-            awayScore: updates.awayScore,
-            status: updates.status,
-            mvpVotingOpen: updates.mvpVotingOpen,
-            updatedAt,
-          };
-          try {
-            await setDoc(doc(db, 'matches', matchId), payload, { merge: true });
-          } catch (error) {
-            handleFirestoreError(error, OperationType.UPDATE, `matches/${matchId}`);
-          }
+        const payload = {
+          opponent: mergedMatch.opponent,
+          competition: mergedMatch.competition,
+          isHome: mergedMatch.isHome,
+          dateIso: mergedMatch.dateIso,
+          venueName: mergedMatch.venueName,
+          venueAddress: mergedMatch.venueAddress,
+          locality: mergedMatch.locality,
+          homeScore: mergedMatch.homeScore,
+          awayScore: mergedMatch.awayScore,
+          status: mergedMatch.status,
+          mvpVotingOpen: mergedMatch.mvpVotingOpen,
+          updatedAt,
+        };
+        try {
+          await setDoc(doc(db, 'matches', matchId), payload, { merge: true });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `matches/${matchId}`);
         }
       }
     },
@@ -197,16 +384,14 @@ export function useClubStore() {
   );
 
   const addMatch = useCallback(
-    async (newMatch: Omit<MatchItem, 'id' | 'updatedAt'>) => {
+    async (newMatch: Omit<MatchItem, 'id' | 'updatedAt'>): Promise<MatchItem> => {
       const id = `m_${Date.now()}`;
       const updatedAt = new Date().toISOString();
       const created: MatchItem = { id, ...newMatch, updatedAt };
 
-      setMatches((prev) => {
-        const next = [...prev, created].sort((a, b) =>
-          a.dateIso.localeCompare(b.dateIso),
-        );
-        writeStorage(STORAGE_KEYS.matches, next);
+      setLocalMatches((prev) => {
+        const next = { ...prev, [id]: created };
+        writeStorage(STORAGE_KEYS.matchesLocal, next);
         return next;
       });
 
@@ -217,8 +402,311 @@ export function useClubStore() {
           handleFirestoreError(error, OperationType.CREATE, `matches/${id}`);
         }
       }
+
+      return created;
     },
     [firebaseOnline, isAdmin],
+  );
+
+  const deleteMatch = useCallback(
+    async (matchId: string) => {
+      setLocalMatches((prev) => {
+        const next = { ...prev };
+        delete next[matchId];
+        writeStorage(STORAGE_KEYS.matchesLocal, next);
+        return next;
+      });
+      setDeletedMatchIds((prev) => {
+        if (prev.includes(matchId)) return prev;
+        const next = [...prev, matchId];
+        writeStorage(STORAGE_KEYS.deletedMatchIds, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await deleteDoc(doc(db, 'matches', matchId));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `matches/${matchId}`);
+        }
+      }
+    },
+    [firebaseOnline, isAdmin],
+  );
+
+  const upsertPlayer = useCallback(
+    async (
+      playerInput: ValidatedSquadPlayer & { id?: string },
+    ): Promise<Player> => {
+      let playerId = playerInput.id?.trim();
+      if (!playerId) {
+        const baseSlug = slugifyPlayerId(playerInput.name, playerInput.number);
+        const collision = players.some((p) => p.id === baseSlug);
+        playerId = collision ? `${baseSlug}_${Date.now().toString().slice(-4)}` : baseSlug;
+      }
+
+      const updatedAt = new Date().toISOString();
+      const payload = {
+        number: playerInput.number,
+        name: playerInput.name,
+        nickname: playerInput.nickname,
+        position: playerInput.position,
+        neighborhood: playerInput.neighborhood,
+        highlights: playerInput.highlights,
+        photoUrl: playerInput.photoUrl,
+        gamesPlayed: playerInput.gamesPlayed,
+        goals: playerInput.goals,
+        assists: playerInput.assists,
+        mvpAwards: playerInput.mvpAwards,
+        active: true,
+        updatedAt,
+      };
+
+      const savedPlayer: Player = { id: playerId, ...payload };
+
+      setLocalPlayers((prev) => {
+        const next = { ...prev, [playerId]: savedPlayer };
+        writeStorage(STORAGE_KEYS.playersLocal, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await setDoc(doc(db, 'players', playerId), payload);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `players/${playerId}`);
+        }
+      }
+
+      return savedPlayer;
+    },
+    [firebaseOnline, isAdmin, players],
+  );
+
+  const removePlayer = useCallback(
+    async (playerId: string) => {
+      const target = players.find((p) => p.id === playerId);
+      const updatedAt = new Date().toISOString();
+      const deactivatedPayload = {
+        number: target?.number ?? 0,
+        name: target?.name ?? 'Atleta',
+        nickname: target?.nickname ?? '',
+        position: normalizePlayerPosition(target?.position ?? 'Médio'),
+        neighborhood: target?.neighborhood ?? '',
+        highlights: target?.highlights && target.highlights.length >= 2 ? target.highlights : 'Plantel',
+        photoUrl: target?.photoUrl ?? '',
+        gamesPlayed: target?.gamesPlayed ?? 0,
+        goals: target?.goals ?? 0,
+        assists: target?.assists ?? 0,
+        mvpAwards: target?.mvpAwards ?? 0,
+        active: false,
+        updatedAt,
+      };
+
+      setLocalPlayers((prev) => {
+        const next = { ...prev, [playerId]: { id: playerId, ...deactivatedPayload } };
+        writeStorage(STORAGE_KEYS.playersLocal, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await setDoc(doc(db, 'players', playerId), deactivatedPayload);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `players/${playerId}`);
+        }
+      }
+    },
+    [firebaseOnline, isAdmin, players],
+  );
+
+  const saveHighlightFeed = useCallback(
+    async (input: { matchId: string; sportVideoUrl: string; posterUrl?: string }) => {
+      const check = validateHighlightFeedInput(input);
+      if (!check.valid || !check.data) {
+        throw new Error(check.error || 'Dados inválidos.');
+      }
+      const updatedAt = new Date().toISOString();
+      const feedPayload: RemoteHighlightFeed = {
+        matchId: check.data.matchId,
+        sportVideoGameId: check.data.sportVideoGameId,
+        sportVideoUrl: check.data.sportVideoUrl,
+        posterUrl: check.data.posterUrl,
+        updatedAt,
+      };
+
+      setLocalFeeds((prev) => {
+        const next = { ...prev, [feedPayload.matchId]: feedPayload };
+        writeStorage(STORAGE_KEYS.feedsLocal, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await setDoc(doc(db, 'highlightFeeds', feedPayload.matchId), feedPayload);
+        } catch (error) {
+          handleFirestoreError(
+            error,
+            OperationType.WRITE,
+            `highlightFeeds/${feedPayload.matchId}`,
+          );
+        }
+      }
+
+      return feedPayload;
+    },
+    [firebaseOnline, isAdmin],
+  );
+
+  const addHighlightClip = useCallback(
+    async (input: HighlightClipInput): Promise<HighlightClip> => {
+      const check = validateHighlightClipInput(input);
+      if (!check.valid || !check.data) {
+        throw new Error(check.error || 'Lance inválido.');
+      }
+
+      const clipId = `clip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const createdAt = new Date().toISOString();
+      const clipPayload = {
+        matchId: check.data.matchId,
+        action: check.data.action,
+        minute: check.data.minute,
+        scoreLabel: check.data.scoreLabel,
+        teamLabel: check.data.teamLabel,
+        isClub: check.data.isClub,
+        durationSec: check.data.durationSec,
+        playbackUrl: check.data.playbackUrl,
+        thumbnailUrl: check.data.thumbnailUrl,
+        createdAt,
+      };
+
+      const savedClip: RemoteHighlightClip = {
+        id: clipId,
+        ...clipPayload,
+        isCustom: true,
+      };
+
+      setLocalClips((prev) => {
+        const next = { ...prev, [clipId]: savedClip };
+        writeStorage(STORAGE_KEYS.clipsLocal, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await setDoc(doc(db, 'highlightClips', clipId), clipPayload);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `highlightClips/${clipId}`);
+        }
+      }
+
+      return savedClip;
+    },
+    [firebaseOnline, isAdmin],
+  );
+
+  const deleteHighlightClip = useCallback(
+    async (clipId: string) => {
+      setLocalClips((prev) => {
+        const next = { ...prev };
+        delete next[clipId];
+        writeStorage(STORAGE_KEYS.clipsLocal, next);
+        return next;
+      });
+      setDeletedClipIds((prev) => {
+        if (prev.includes(clipId)) return prev;
+        const next = [...prev, clipId];
+        writeStorage(STORAGE_KEYS.deletedClipIds, next);
+        return next;
+      });
+
+      if (isAdmin && firebaseOnline) {
+        try {
+          await deleteDoc(doc(db, 'highlightClips', clipId));
+        } catch {
+          // Seed/local clips may not exist as docs in Firestore
+        }
+      }
+    },
+    [firebaseOnline, isAdmin],
+  );
+
+  const importSportVideoClips = useCallback(
+    async (matchId: string, sportVideoUrl: string, fallbackOpponent: string) => {
+      const gameId = parseSportVideoGameId(sportVideoUrl);
+      if (!gameId) {
+        throw new Error('Não foi possível detetar o ID numérico do jogo no link SPORT.VIDEO.');
+      }
+
+      const res = await fetch(`https://sport.video/viewing-api/games/${gameId}/`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        throw new Error(`SPORT.VIDEO devolveu o estado ${res.status}.`);
+      }
+
+      const data = (await res.json()) as {
+        clips?: Array<{
+          id?: number | string;
+          action?: string;
+          minute?: number;
+          score?: string;
+          team?: { name?: string };
+          duration?: number;
+          video?: string;
+          video_url?: string;
+          image?: string;
+          thumbnail?: string;
+        }>;
+        image?: string;
+      };
+
+      const rawClips = Array.isArray(data.clips) ? data.clips : [];
+      if (rawClips.length === 0) {
+        await saveHighlightFeed({
+          matchId,
+          sportVideoUrl,
+          posterUrl: data.image || '',
+        });
+        return { importedCount: 0 };
+      }
+
+      const posterUrl = data.image || rawClips[0]?.image || rawClips[0]?.thumbnail || '';
+      await saveHighlightFeed({ matchId, sportVideoUrl, posterUrl });
+
+      let importedCount = 0;
+      for (const raw of rawClips) {
+        const playbackUrl = (raw.video_url || raw.video || '').trim();
+        if (!playbackUrl) continue;
+        const action: HighlightAction =
+          raw.action === 'Goal' || raw.action === 'Chance' || raw.action === 'Special'
+            ? raw.action
+            : 'Special';
+        const teamName = (raw.team?.name || fallbackOpponent || "El Pina d'Or FC").trim();
+        const isClub = teamName.toLowerCase().includes('pina');
+        const durationSec = Math.min(
+          600,
+          Math.max(3, Math.round(typeof raw.duration === 'number' ? raw.duration : 20)),
+        );
+        const minute = Math.min(180, Math.max(0, Math.round(raw.minute ?? 0)));
+
+        await addHighlightClip({
+          matchId,
+          action,
+          minute,
+          scoreLabel: (raw.score || '0 - 0').slice(0, 20),
+          teamLabel: teamName.slice(0, 80),
+          isClub,
+          durationSec,
+          playbackUrl,
+          thumbnailUrl: (raw.image || raw.thumbnail || posterUrl).slice(0, 500),
+        });
+        importedCount += 1;
+      }
+
+      return { importedCount };
+    },
+    [addHighlightClip, saveHighlightFeed],
   );
 
   const castMvpVote = useCallback(
@@ -240,7 +728,6 @@ export function useClubStore() {
             createdAt: new Date().toISOString(),
           });
         } catch (error) {
-          // Only surface real permission bugs if match exists in Firestore
           if (error instanceof Error && !error.message.includes('PERMISSION_DENIED')) {
             handleFirestoreError(error, OperationType.CREATE, `mvpVotes/${voteId}`);
           }
@@ -265,7 +752,7 @@ export function useClubStore() {
         createdAt,
       };
 
-      setReservations((prev) => {
+      setLocalReservations((prev) => {
         const next = [reservation, ...prev];
         writeStorage(STORAGE_KEYS.reservations, next);
         return next;
@@ -298,7 +785,7 @@ export function useClubStore() {
 
   const updateReservationStatus = useCallback(
     async (reservationId: string, status: ReservationStatus) => {
-      setReservations((prev) => {
+      setLocalReservations((prev) => {
         const next = prev.map((r) =>
           r.id === reservationId ? { ...r, status } : r,
         );
@@ -310,7 +797,7 @@ export function useClubStore() {
         try {
           await updateDoc(doc(db, 'merchReservations', reservationId), { status });
         } catch {
-          // Reservation might be a local demo item not present in Firestore
+          // Local demo reservation may not exist in Firestore
         }
       }
     },
@@ -332,6 +819,8 @@ export function useClubStore() {
     firebaseOnline,
     authError,
     matches,
+    players,
+    highlightsByMatch,
     userVotes,
     baseMvpTallies: SEED_MVP_TALLIES,
     reservations,
@@ -340,6 +829,13 @@ export function useClubStore() {
     signOutGoogle,
     updateMatch,
     addMatch,
+    deleteMatch,
+    upsertPlayer,
+    removePlayer,
+    saveHighlightFeed,
+    addHighlightClip,
+    deleteHighlightClip,
+    importSportVideoClips,
     castMvpVote,
     createMerchReservation,
     updateReservationStatus,

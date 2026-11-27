@@ -12,6 +12,19 @@ export const CLUB_CREST_URL = '/assets/aistudio/image_73373604.png';
 export const HERO_PITCH_URL = '/assets/team/pintorrolas-equipa.jpg';
 export const HUDDLE_PHOTO_URL = '/assets/team/hopandroll-palestra.jpg';
 
+export const TEAM_CRESTS: Record<string, string> = {
+  "El Pina d'Or FC": CLUB_CREST_URL,
+  'Academia Futebol da Louseira': '/assets/crests/louseira.png',
+  'Milheirós': '/assets/crests/milheiros.png',
+  'Hop & Roll FC': '/assets/crests/hop-and-roll.png',
+  'Galáticos FC': '/assets/crests/galaticos.png',
+  'H-Raki FC': '/assets/crests/h-raki.png',
+  'Pintorrolas GADB': '/assets/crests/pintorrolas.png',
+  'Los Gondoláticos': '/assets/crests/los-gondolaticos.png',
+  'Real Matrecos FC': '/assets/crests/real-matrecos.png',
+  'Finadas FC': '/assets/crests/finadas.png',
+};
+
 export const COACH_INFO = {
   name: 'Rodrigo Coutinho',
   role: 'Treinador Principal',
@@ -764,48 +777,6 @@ export const CHANT_TRACKS: ChantTrack[] = [
       { timeSec: 165, text: 'Entramos em campo, honramos o brasão!' },
       { timeSec: 172, text: "El Pina d'Or! El Pina d'Or! El Pina d'Or!" },
       { timeSec: 194, text: 'Entramos em campo, honramos o brasão!' },
-    ],
-  },
-  {
-    id: 'hino-palmilheira',
-    title: 'Hino da Palmilheira (Ouro e Negro)',
-    origin: 'Bancada Sul · Palmilheira',
-    bpm: 116,
-    durationSec: 28,
-    melodyNotes: [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 392.0],
-    lyrics: [
-      { timeSec: 0, text: 'Da Palmilheira nasce a chama, ouro e negro no coração!' },
-      { timeSec: 7, text: "El Pina d'Or entra em campo, leva o bairro na canção!" },
-      { timeSec: 14, text: 'Bate o bombo em Ermesinde, treme a rede no verão!' },
-      { timeSec: 21, text: 'Oh Pina d’Or, oh meu amor, juntos rumo à vitória!' },
-    ],
-  },
-  {
-    id: 'cantico-ermesinde',
-    title: 'Força Pina de Ermesinde',
-    origin: 'Curva Ferroviária · Ermesinde',
-    bpm: 128,
-    durationSec: 24,
-    melodyNotes: [293.66, 349.23, 440.0, 440.0, 392.0, 349.23, 329.63, 293.66],
-    lyrics: [
-      { timeSec: 0, text: 'Ale, ale, El Pina d’Or, ninguém nos cala na bancada!' },
-      { timeSec: 6, text: 'De Ermesinde a Águas Santas, esta camisola é sagrada!' },
-      { timeSec: 12, text: 'Cada passe, cada golo, faz vibrar a nossa estrada!' },
-      { timeSec: 18, text: 'Ouro e negro até ao fim, força Pina até vencer!' },
-    ],
-  },
-  {
-    id: 'cantico-aguas-santas',
-    title: 'Garra de Águas Santas',
-    origin: 'Núcleo Adeptos · Águas Santas',
-    bpm: 108,
-    durationSec: 32,
-    melodyNotes: [220.0, 261.63, 329.63, 440.0, 392.0, 329.63, 293.66, 220.0],
-    lyrics: [
-      { timeSec: 0, text: 'Quando o sol cai no relvado e acendem os holofotes...' },
-      { timeSec: 8, text: 'Águas Santas e Palmilheira cantam juntas em voz forte!' },
-      { timeSec: 16, text: 'Não jogamos só noventa, defendemos a nossa sorte!' },
-      { timeSec: 24, text: "El Pina d'Or, El Pina d'Or, o nosso clube é o nosso norte!" },
     ],
   },
 ];

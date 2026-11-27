@@ -10,7 +10,11 @@ export type ReservationStatus = 'pending' | 'confirmed' | 'picked_up';
 
 export type AppMode = 'fan' | 'backoffice';
 
-export type FanTab = 'matches' | 'mvp' | 'chants' | 'shop' | 'gallery';
+export type BackofficeTab = 'matches' | 'squad' | 'highlights' | 'shop';
+
+export type FanTab = 'matches' | 'squad' | 'mvp' | 'chants' | 'shop' | 'gallery';
+
+export type PlayerPosition = 'Guarda-Redes' | 'Defesa' | 'Ala' | 'Médio' | 'Avançado';
 
 export type MatchAlbumId = 'all' | 'pintorrolas' | 'hop-and-roll';
 
@@ -59,18 +63,59 @@ export interface MatchItem {
   updatedAt: string;
 }
 
+export type HighlightAction = 'Goal' | 'Chance' | 'Special';
+
+export interface HighlightClip {
+  id: string;
+  matchId?: string;
+  action: HighlightAction;
+  minute: number;
+  scoreLabel: string;
+  teamLabel: string;
+  isClub: boolean;
+  durationSec: number;
+  playbackUrl: string;
+  thumbnailUrl: string;
+  isCustom?: boolean;
+  createdAt?: string;
+}
+
+export interface MatchHighlightFeed {
+  matchId: string;
+  sportVideoGameId: string;
+  sportVideoUrl: string;
+  posterUrl: string;
+  clips: HighlightClip[];
+}
+
+export interface RemoteHighlightFeed {
+  matchId: string;
+  sportVideoGameId: string;
+  sportVideoUrl: string;
+  posterUrl: string;
+  updatedAt: string;
+}
+
+export interface RemoteHighlightClip extends HighlightClip {
+  matchId: string;
+  createdAt: string;
+}
+
 export interface Player {
   id: string;
   number: number;
   name: string;
   nickname?: string;
-  position: string;
+  position: PlayerPosition | string;
   neighborhood?: string;
   highlights: string;
+  photoUrl?: string;
   gamesPlayed?: number;
   goals?: number;
   assists?: number;
   mvpAwards?: number;
+  active?: boolean;
+  updatedAt?: string;
 }
 
 export interface MvpStanding {

@@ -1,20 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_PLAYER_PHOTO_URL_LENGTH,
+  calculateClubRecord,
   calculateCountdownParts,
   calculateMvpStandings,
+  calculateSquadSummary,
+  computeSquareCropMetrics,
+  filterAndSortSquadPlayers,
+  filterHighlightClips,
   filterTeamPhotos,
   formatLocalDateTimePt,
   formatScoreLine,
   getDirectionsUrl,
+  getHighlightActionLabel,
   getNextScheduledMatch,
   getPhotoApplauseCount,
+  getTeamInitials,
   isClubOwner,
+  isClubTeamName,
+  mergeHighlightsWithRemote,
+  mergeMatchesWithRemote,
+  mergePlayersWithRemote,
+  parseSportVideoGameId,
+  resolveTeamCrestUrl,
+  slugifyPlayerId,
   stepGalleryIndex,
+  validateHighlightClipInput,
+  validateHighlightFeedInput,
   validateMatchScoreUpdate,
   validateMerchReservation,
+  validateNewMatchInput,
+  validateSquadPlayerInput,
 } from './clubLogic';
-import { MatchItem, MerchItem, Player, TeamPhoto } from '../types';
+import { MatchHighlightFeed, MatchItem, MerchItem, Player, TeamPhoto } from '../types';
 
 const samplePlayers: Player[] = [
   { id: 'p1', number: 10, name: 'Rodrigo Pina', position: 'Médio Ofensivo', neighborhood: 'Palmilheira', highlights: '2 assistências' },
@@ -259,4 +278,513 @@ test('getNextScheduledMatch and calculateCountdownParts compute upcoming match c
   assert.ok(formatted.timeLabel.includes('14:30'));
   assert.ok(formatted.dateLabel.includes('2026'));
 });
+
+test('resolveTeamCrestUrl matches all league clubs including accent and apostrophe variants', () => {
+  const crests = {
+    "El Pina d'Or FC": '/assets/aistudio/image_73373604.png',
+    'Milheirós': '/assets/crests/milheiros.png',
+    'Academia Futebol da Louseira': '/assets/crests/louseira.png',
+    'Pintorrolas GADB': '/assets/crests/pintorrolas.png',
+  };
+
+  assert.equal(
+    resolveTeamCrestUrl("El Pina d'Or FC", crests),
+    '/assets/aistudio/image_73373604.png',
+  );
+  assert.equal(
+    resolveTeamCrestUrl('El Pina D’or Fc', crests),
+    '/assets/aistudio/image_73373604.png',
+  );
+  assert.equal(resolveTeamCrestUrl('Milheiros', crests), '/assets/crests/milheiros.png');
+  assert.equal(
+    resolveTeamCrestUrl('Academia Futebol da Louseira', crests),
+    '/assets/crests/louseira.png',
+  );
+  assert.equal(resolveTeamCrestUrl('Equipa Desconhecida', crests), null);
+  assert.equal(isClubTeamName("El Pina d'Or FC"), true);
+  assert.equal(isClubTeamName('Milheirós'), false);
+  assert.equal(getTeamInitials('Hop & Roll FC'), 'H&');
+  assert.equal(getTeamInitials('Real Matrecos FC'), 'RM');
+  assert.equal(getTeamInitials('Milheirós'), 'MI');
+});
+
+test('filterHighlightClips filters by Goal/Chance/Special and translates labels', () => {
+  const sampleClips = [
+    {
+      id: 'h1',
+      action: 'Special' as const,
+      minute: 0,
+      scoreLabel: '0 - 0',
+      teamLabel: "El Pina d'Or FC",
+      isClub: true,
+      durationSec: 20,
+      playbackUrl: 'https://v.sportvideos365.com/pfl/a.mp4',
+      thumbnailUrl: 'https://videoimage.sportvideos365.com/pfl/a.jpg',
+    },
+    {
+      id: 'h2',
+      action: 'Goal' as const,
+      minute: 12,
+      scoreLabel: '1 - 0',
+      teamLabel: "El Pina d'Or FC",
+      isClub: true,
+      durationSec: 20,
+      playbackUrl: 'https://v.sportvideos365.com/pfl/b.mp4',
+      thumbnailUrl: 'https://videoimage.sportvideos365.com/pfl/b.jpg',
+    },
+    {
+      id: 'h3',
+      action: 'Chance' as const,
+      minute: 18,
+      scoreLabel: '1 - 0',
+      teamLabel: 'H-Raki FC',
+      isClub: false,
+      durationSec: 20,
+      playbackUrl: 'https://v.sportvideos365.com/pfl/c.mp4',
+      thumbnailUrl: 'https://videoimage.sportvideos365.com/pfl/c.jpg',
+    },
+  ];
+
+  assert.equal(filterHighlightClips(sampleClips, 'all').length, 3);
+  assert.equal(filterHighlightClips(sampleClips, 'Goal').length, 1);
+  assert.equal(filterHighlightClips(sampleClips, 'Chance')[0].id, 'h3');
+  assert.equal(getHighlightActionLabel('Goal'), 'Golo');
+  assert.equal(getHighlightActionLabel('Chance'), 'Ocasião');
+  assert.equal(getHighlightActionLabel('Special'), 'Momento');
+});
+
+test('mergeMatchesWithRemote preserves seed matches when remote contains partial edits and sorts newest first', () => {
+  const seed: MatchItem[] = [
+    {
+      id: 'm1',
+      opponent: 'Galáticos FC',
+      competition: 'J1',
+      isHome: true,
+      dateIso: '2026-05-03T18:00:00',
+      venueName: 'Campo A',
+      venueAddress: 'Rua A, Porto',
+      locality: 'Ermesinde',
+      homeScore: 3,
+      awayScore: 7,
+      status: 'finished',
+      mvpVotingOpen: false,
+      updatedAt: '2026-05-03T19:00:00',
+    },
+    {
+      id: 'm2',
+      opponent: 'Milheirós',
+      competition: 'Taça',
+      isHome: true,
+      dateIso: '2026-12-06T18:00:00',
+      venueName: 'Campo B',
+      venueAddress: 'Rua B, Porto',
+      locality: 'Ermesinde',
+      homeScore: 0,
+      awayScore: 0,
+      status: 'scheduled',
+      mvpVotingOpen: false,
+      updatedAt: '2026-11-20T10:00:00',
+    },
+  ];
+  const remote: MatchItem[] = [
+    { ...seed[1], homeScore: 4, awayScore: 2, status: 'finished', mvpVotingOpen: true },
+    {
+      id: 'm3',
+      opponent: 'Finadas FC',
+      competition: 'Amigável',
+      isHome: false,
+      dateIso: '2026-12-13T20:00:00',
+      venueName: 'Campo C',
+      venueAddress: 'Rua C, Porto',
+      locality: 'Porto',
+      homeScore: 1,
+      awayScore: 3,
+      status: 'finished',
+      mvpVotingOpen: true,
+      updatedAt: '2026-12-13T21:15:00',
+    },
+  ];
+
+  const merged = mergeMatchesWithRemote(seed, remote);
+  assert.equal(merged.length, 3);
+  assert.equal(merged[0].id, 'm3');
+  assert.equal(merged[1].homeScore, 4);
+  assert.equal(merged[1].status, 'finished');
+  assert.equal(merged[2].id, 'm1');
+});
+
+test('mergePlayersWithRemote adds new players, updates stats, and filters deactivated players', () => {
+  const seed: Player[] = [
+    { id: 'p1', number: 9, name: 'Alexandre Ferreira', position: 'Avançado', highlights: '10 golos', active: true },
+    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '6 golos', active: true },
+  ];
+  const remote: Player[] = [
+    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '8 golos', goals: 8, active: true },
+    { id: 'p1', number: 9, name: 'Alexandre Ferreira', position: 'Avançado', highlights: '10 golos', active: false },
+    { id: 'joao-silva-11', number: 11, name: 'João Silva', position: 'Ala', highlights: 'Estreia', active: true },
+  ];
+
+  const merged = mergePlayersWithRemote(seed, remote);
+  assert.equal(merged.length, 2);
+  assert.equal(merged.some((p) => p.id === 'p1'), false);
+  assert.equal(merged.find((p) => p.id === 'p2')?.goals, 8);
+  assert.equal(merged.find((p) => p.id === 'joao-silva-11')?.number, 11);
+});
+
+test('mergeHighlightsWithRemote attaches SPORT.VIDEO feeds and custom clips to both existing and new matches', () => {
+  const base: Record<string, MatchHighlightFeed> = {
+    'sq-j9': {
+      matchId: 'sq-j9',
+      sportVideoGameId: '200329',
+      sportVideoUrl: 'https://watch.sport.video/socca-portugal/liga/el-pina-200329',
+      posterUrl: 'https://videoimage.sportvideos365.com/pfl/cover.jpg',
+      clips: [
+        {
+          id: 'c1',
+          action: 'Goal',
+          minute: 12,
+          scoreLabel: '1 - 1',
+          teamLabel: "El Pina d'Or FC",
+          isClub: true,
+          durationSec: 20,
+          playbackUrl: 'https://v.sportvideos365.com/pfl/1.mp4',
+          thumbnailUrl: 'https://videoimage.sportvideos365.com/pfl/1.jpg',
+        },
+      ],
+    },
+  };
+
+  const merged = mergeHighlightsWithRemote(
+    base,
+    [
+      {
+        matchId: 'm_new',
+        sportVideoGameId: '205555',
+        sportVideoUrl: 'https://watch.sport.video/socca-portugal/liga/novo-jogo-205555',
+        posterUrl: 'https://videoimage.sportvideos365.com/pfl/new.jpg',
+        updatedAt: '2026-12-06T20:00:00',
+      },
+    ],
+    [
+      {
+        id: 'clip-early',
+        matchId: 'sq-j9',
+        action: 'Special',
+        minute: 4,
+        scoreLabel: '0 - 0',
+        teamLabel: "El Pina d'Or FC",
+        isClub: true,
+        durationSec: 18,
+        playbackUrl: 'https://v.sportvideos365.com/pfl/early.mp4',
+        thumbnailUrl: '',
+        createdAt: '2026-12-06T20:05:00',
+      },
+      {
+        id: 'clip-new-goal',
+        matchId: 'm_new',
+        action: 'Goal',
+        minute: 27,
+        scoreLabel: '2 - 0',
+        teamLabel: "El Pina d'Or FC",
+        isClub: true,
+        durationSec: 22,
+        playbackUrl: 'https://v.sportvideos365.com/pfl/goal.mp4',
+        thumbnailUrl: 'https://videoimage.sportvideos365.com/pfl/goal.jpg',
+        createdAt: '2026-12-06T20:10:00',
+      },
+    ],
+  );
+
+  assert.equal(merged['sq-j9'].clips.length, 2);
+  assert.equal(merged['sq-j9'].clips[0].id, 'clip-early');
+  assert.equal(merged['sq-j9'].clips[1].id, 'c1');
+  assert.equal(merged['m_new'].sportVideoGameId, '205555');
+  assert.equal(merged['m_new'].clips[0].id, 'clip-new-goal');
+});
+
+test('Backoffice validators enforce schema constraints and parse Sport.Video IDs', () => {
+  assert.equal(
+    parseSportVideoGameId(
+      'https://watch.sport.video/socca-portugal/liga-a-porto-liga-de-acesso/el-pina-dor-fc-vs-h-raki-fc-200329',
+    ),
+    '200329',
+  );
+  assert.equal(parseSportVideoGameId('201218'), '201218');
+  assert.equal(slugifyPlayerId('João Tomás', 11), 'joao-tomas-11');
+
+  const validMatch = validateNewMatchInput({
+    opponent: 'Milheirós',
+    competition: 'Taça Socca Porto',
+    isHome: true,
+    dateIso: '2026-12-06T18:00',
+    venueName: 'Campo da Travagem',
+    venueAddress: 'Rua da Travagem, 4445 Ermesinde',
+    locality: 'Ermesinde',
+    homeScore: 4,
+    awayScore: 2,
+    status: 'finished',
+    mvpVotingOpen: true,
+  });
+  assert.equal(validMatch.valid, true);
+
+  const badMatch = validateNewMatchInput({
+    opponent: 'A',
+    competition: 'Liga',
+    isHome: true,
+    dateIso: '2026-12-06T18:00',
+    venueName: 'Campo',
+    venueAddress: 'Rua',
+    locality: 'Ermesinde',
+    homeScore: 0,
+    awayScore: 0,
+    status: 'scheduled',
+    mvpVotingOpen: false,
+  });
+  assert.equal(badMatch.valid, false);
+
+  const playerOk = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 4,
+    goals: 3,
+    assists: 2,
+    mvpAwards: 1,
+  });
+  assert.equal(playerOk.valid, true);
+  assert.equal(playerOk.data?.highlights, '4 jogos · 3 golos · 2 assistências · 1x MVP');
+
+  const feedOk = validateHighlightFeedInput({
+    matchId: 'sq-j9',
+    sportVideoUrl: 'https://watch.sport.video/socca-portugal/liga/el-pina-dor-fc-vs-h-raki-fc-200329',
+  });
+  assert.equal(feedOk.valid, true);
+  assert.equal(feedOk.data?.sportVideoGameId, '200329');
+
+  const clipBad = validateHighlightClipInput({
+    matchId: 'sq-j9',
+    action: 'Goal',
+    minute: 250,
+    scoreLabel: '1 - 0',
+    teamLabel: "El Pina d'Or FC",
+    isClub: true,
+    durationSec: 20,
+    playbackUrl: 'https://v.sportvideos365.com/pfl/x.mp4',
+  });
+  assert.equal(clipBad.valid, false);
+});
+
+test('calculateClubRecord summarizes wins, draws, losses and goal tally for finished matches', () => {
+  const sample: MatchItem[] = [
+    {
+      id: 'a',
+      opponent: 'X',
+      competition: 'Liga',
+      isHome: true,
+      dateIso: '2026-07-01T18:00:00',
+      venueName: 'Campo',
+      venueAddress: 'Rua X, Porto',
+      locality: 'Ermesinde',
+      homeScore: 5,
+      awayScore: 2,
+      status: 'finished',
+      mvpVotingOpen: true,
+      updatedAt: '2026-07-01T19:00:00',
+    },
+    {
+      id: 'b',
+      opponent: 'Y',
+      competition: 'Liga',
+      isHome: false,
+      dateIso: '2026-07-08T18:00:00',
+      venueName: 'Campo Y',
+      venueAddress: 'Rua Y, Porto',
+      locality: 'Porto',
+      homeScore: 1,
+      awayScore: 3,
+      status: 'finished',
+      mvpVotingOpen: false,
+      updatedAt: '2026-07-08T19:00:00',
+    },
+    {
+      id: 'c',
+      opponent: 'Z',
+      competition: 'Taça',
+      isHome: true,
+      dateIso: '2026-12-06T18:00:00',
+      venueName: 'Campo Z',
+      venueAddress: 'Rua Z, Porto',
+      locality: 'Ermesinde',
+      homeScore: 0,
+      awayScore: 0,
+      status: 'scheduled',
+      mvpVotingOpen: false,
+      updatedAt: '2026-11-20T10:00:00',
+    },
+  ];
+  const record = calculateClubRecord(sample);
+  assert.deepEqual(record, {
+    played: 2,
+    wins: 2,
+    draws: 0,
+    losses: 0,
+    goalsFor: 8,
+    goalsAgainst: 3,
+  });
+});
+
+test('validateSquadPlayerInput validates photoUrl formats/limits and computeSquareCropMetrics crops portraits', () => {
+  const withClubPhoto = validateSquadPlayerInput({
+    name: 'João Moreira',
+    number: 28,
+    position: 'Guarda-Redes',
+    gamesPlayed: 8,
+    goals: 0,
+    assists: 1,
+    mvpAwards: 2,
+    photoUrl: '/assets/team/hopandroll-retrato-28.jpg',
+  });
+  assert.equal(withClubPhoto.valid, true);
+  assert.equal(withClubPhoto.data?.photoUrl, '/assets/team/hopandroll-retrato-28.jpg');
+
+  const withDataUri = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 2,
+    goals: 1,
+    assists: 0,
+    mvpAwards: 0,
+    photoUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/',
+  });
+  assert.equal(withDataUri.valid, true);
+
+  const badScheme = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 2,
+    goals: 1,
+    assists: 0,
+    mvpAwards: 0,
+    photoUrl: 'javascript:alert(1)',
+  });
+  assert.equal(badScheme.valid, false);
+
+  const badDataHtml = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 2,
+    goals: 1,
+    assists: 0,
+    mvpAwards: 0,
+    photoUrl: 'data:text/html;base64,PGgxPkhlbGxvPC9oMT4=',
+  });
+  assert.equal(badDataHtml.valid, false);
+
+  const oversized = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 2,
+    goals: 1,
+    assists: 0,
+    mvpAwards: 0,
+    photoUrl: `https://example.com/${'a'.repeat(MAX_PLAYER_PHOTO_URL_LENGTH)}`,
+  });
+  assert.equal(oversized.valid, false);
+
+  const landscapeCrop = computeSquareCropMetrics(1200, 800, 256);
+  assert.deepEqual(landscapeCrop, { sx: 200, sy: 0, sSize: 800, targetSize: 256 });
+
+  const portraitCrop = computeSquareCropMetrics(600, 1000, 256);
+  assert.deepEqual(portraitCrop, { sx: 0, sy: 60, sSize: 600, targetSize: 256 });
+});
+
+test('filterAndSortSquadPlayers and calculateSquadSummary filter, sort, and summarize squad roster', () => {
+  const roster: Player[] = [
+    {
+      id: 'p-free',
+      number: 0,
+      name: 'Rafael Sousa',
+      position: 'Ala',
+      neighborhood: 'Ermesinde',
+      highlights: '4 golos',
+      gamesPlayed: 5,
+      goals: 4,
+      assists: 1,
+      mvpAwards: 2,
+    },
+    {
+      id: 'p-9',
+      number: 9,
+      name: 'Alexandre Ferreira',
+      nickname: 'Alex',
+      position: 'Avançado',
+      highlights: '10 golos',
+      photoUrl: '/assets/team/hopandroll-retrato-14.jpg',
+      gamesPlayed: 11,
+      goals: 10,
+      assists: 4,
+      mvpAwards: 2,
+    },
+    {
+      id: 'p-1',
+      number: 1,
+      name: 'Nuno Pinheiro',
+      position: 'Guarda-Redes',
+      highlights: '8 jogos',
+      gamesPlayed: 8,
+      goals: 0,
+      assists: 1,
+      mvpAwards: 0,
+    },
+  ];
+
+  const summary = calculateSquadSummary(roster);
+  assert.equal(summary.totalPlayers, 3);
+  assert.equal(summary.totalGoals, 14);
+  assert.equal(summary.totalAssists, 6);
+  assert.equal(summary.totalMvpAwards, 4);
+  assert.equal(summary.withPhotosCount, 1);
+  assert.equal(summary.positionCounts['Avançado'], 1);
+
+  const byNumber = filterAndSortSquadPlayers(roster, {
+    position: 'Todos',
+    search: '',
+    sortBy: 'number',
+  });
+  assert.deepEqual(
+    byNumber.map((p) => p.id),
+    ['p-1', 'p-9', 'p-free'],
+  );
+
+  const byGoals = filterAndSortSquadPlayers(roster, {
+    position: 'Todos',
+    search: '',
+    sortBy: 'goals',
+  });
+  assert.deepEqual(
+    byGoals.map((p) => p.id),
+    ['p-9', 'p-free', 'p-1'],
+  );
+
+  const searchByNickname = filterAndSortSquadPlayers(roster, {
+    position: 'Avançado',
+    search: 'alex',
+    sortBy: 'number',
+  });
+  assert.equal(searchByNickname.length, 1);
+  assert.equal(searchByNickname[0].id, 'p-9');
+
+  const searchByDorsal = filterAndSortSquadPlayers(roster, {
+    position: 'Todos',
+    search: '#9',
+    sortBy: 'number',
+  });
+  assert.equal(searchByDorsal.length, 1);
+  assert.equal(searchByDorsal[0].id, 'p-9');
+});
+
 

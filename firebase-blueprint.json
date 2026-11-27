@@ -41,6 +41,88 @@
         "updatedAt"
       ]
     },
+    "Player": {
+      "title": "Player",
+      "description": "Atleta do plantel oficial do El Pina d'Or FC gerido pelo Backoffice do dono do clube.",
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "nickname": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "position": {
+          "type": "string",
+          "enum": ["Guarda-Redes", "Defesa", "Ala", "Médio", "Avançado"],
+          "maxLength": 24
+        },
+        "neighborhood": { "type": "string", "minLength": 0, "maxLength": 60 },
+        "highlights": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 60000 },
+        "gamesPlayed": { "type": "integer" },
+        "goals": { "type": "integer" },
+        "assists": { "type": "integer" },
+        "mvpAwards": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "number",
+        "name",
+        "position",
+        "highlights",
+        "gamesPlayed",
+        "goals",
+        "assists",
+        "mvpAwards",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "HighlightFeed": {
+      "title": "HighlightFeed",
+      "description": "Ligação SPORT.VIDEO e capa oficial associada a um jogo no Backoffice.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sportVideoGameId": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "sportVideoUrl": { "type": "string", "minLength": 8, "maxLength": 500 },
+        "posterUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "sportVideoGameId", "sportVideoUrl", "posterUrl", "updatedAt"]
+    },
+    "HighlightClip": {
+      "title": "HighlightClip",
+      "description": "Lance individual de melhores momentos (golo, ocasião ou momento) publicado para um jogo.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": {
+          "type": "string",
+          "enum": ["Goal", "Chance", "Special"],
+          "maxLength": 16
+        },
+        "minute": { "type": "integer" },
+        "scoreLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "teamLabel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "isClub": { "type": "boolean" },
+        "durationSec": { "type": "integer" },
+        "playbackUrl": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "thumbnailUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "matchId",
+        "action",
+        "minute",
+        "scoreLabel",
+        "teamLabel",
+        "isClub",
+        "durationSec",
+        "playbackUrl",
+        "thumbnailUrl",
+        "createdAt"
+      ]
+    },
     "MvpVote": {
       "title": "MvpVote",
       "description": "Voto de adepto para o Homem do Jogo num determinado encontro.",
@@ -103,13 +185,25 @@
       "schema": { "$ref": "#/entities/Match" },
       "description": "Calendário e resultados oficiais publicados pelo Backoffice."
     },
+    "/players/{playerId}": {
+      "schema": { "$ref": "#/entities/Player" },
+      "description": "Plantel oficial e estatísticas individuais geridos pelo dono do clube no Backoffice."
+    },
+    "/highlightFeeds/{matchId}": {
+      "schema": { "$ref": "#/entities/HighlightFeed" },
+      "description": "Configuração SPORT.VIDEO e capa dos melhores momentos por jogo."
+    },
+    "/highlightClips/{clipId}": {
+      "schema": { "$ref": "#/entities/HighlightClip" },
+      "description": "Lances e golos em vídeo adicionados no Backoffice para cada jogo."
+    },
     "/mvpVotes/{voteId}": {
       "schema": { "$ref": "#/entities/MvpVote" },
       "description": "Votos únicos por adepto e jogo para o prémio Homem do Jogo."
     },
     "/merchReservations/{reservationId}": {
       "schema": { "$ref": "#/entities/MerchReservation" },
-      "description": "Reservas de camisolas, cachecóis e bonés na Loja do Clube."
+      "description": "Reservas de camisolas e cachecóis na Loja do Clube."
     }
   }
 }

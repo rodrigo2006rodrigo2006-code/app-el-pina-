@@ -8,7 +8,7 @@ interface HeaderProps {
   activeTab: FanTab;
   user: User | null;
   isAdmin: boolean;
-  onNavigate: (target: 'fan' | 'shop' | 'gallery' | 'backoffice') => void;
+  onNavigate: (target: 'fan' | 'squad' | 'shop' | 'gallery' | 'backoffice') => void;
   onSignIn: () => void;
   onSignOut: () => void;
 }
@@ -55,12 +55,23 @@ export function Header({
             type="button"
             onClick={() => onNavigate('fan')}
             className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-              mode === 'fan' && activeTab !== 'shop' && activeTab !== 'gallery'
+              mode === 'fan' && activeTab !== 'squad' && activeTab !== 'shop' && activeTab !== 'gallery'
                 ? 'text-[#F4F2EC] border-[#D4AF37]'
                 : 'border-transparent hover:text-[#F4F2EC]'
             }`}
           >
             App Adeptos
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('squad')}
+            className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+              mode === 'fan' && activeTab === 'squad'
+                ? 'text-[#F4F2EC] border-[#D4AF37]'
+                : 'border-transparent hover:text-[#F4F2EC]'
+            }`}
+          >
+            Plantel
           </button>
           <button
             type="button"
