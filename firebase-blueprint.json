@@ -58,6 +58,7 @@
         "highlights": { "type": "string", "minLength": 2, "maxLength": 140 },
         "photoUrl": { "type": "string", "minLength": 0, "maxLength": 60000 },
         "gamesPlayed": { "type": "integer" },
+        "minutesPlayed": { "type": "integer" },
         "goals": { "type": "integer" },
         "assists": { "type": "integer" },
         "mvpAwards": { "type": "integer" },

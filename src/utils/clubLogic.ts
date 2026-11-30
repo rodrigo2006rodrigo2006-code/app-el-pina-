@@ -494,6 +494,15 @@ export function isValidPlayerPhotoUrl(value: string): boolean {
   return /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(value);
 }
 
+export function getPlayerPhotoPositionClass(photoUrl?: string): string {
+  if (!photoUrl) return 'object-top';
+  if (photoUrl.includes('pintorrolas-capitao-fairplay')) return 'object-[42%_22%]';
+  if (photoUrl.includes('pintorrolas-remate-17')) return 'object-[46%_20%]';
+  if (photoUrl.includes('hopandroll-guardaredes')) return 'object-[50%_16%]';
+  if (photoUrl.includes('hopandroll-remate-7')) return 'object-[45%_20%]';
+  return 'object-top';
+}
+
 export interface SquareCropMetrics {
   sx: number;
   sy: number;
@@ -523,6 +532,7 @@ export interface SquadPlayerInput {
   position: PlayerPosition;
   neighborhood?: string;
   gamesPlayed: number;
+  minutesPlayed?: number;
   goals: number;
   assists: number;
   mvpAwards: number;
@@ -537,6 +547,7 @@ export interface ValidatedSquadPlayer {
   position: PlayerPosition;
   neighborhood: string;
   gamesPlayed: number;
+  minutesPlayed: number;
   goals: number;
   assists: number;
   mvpAwards: number;
@@ -592,6 +603,15 @@ export function validateSquadPlayerInput(
     }
   }
 
+  const minutesPlayed =
+    input.minutesPlayed !== undefined ? input.minutesPlayed : input.gamesPlayed * 40;
+  if (!Number.isInteger(minutesPlayed) || minutesPlayed < 0 || minutesPlayed > 99999) {
+    return {
+      valid: false,
+      error: 'Minutos jogados deve ser um número inteiro entre 0 e 99999.',
+    };
+  }
+
   const rawHighlights = (input.highlights ?? '').trim();
   const highlights = (
     rawHighlights.length >= 2
@@ -613,6 +633,7 @@ export function validateSquadPlayerInput(
       position: input.position,
       neighborhood,
       gamesPlayed: input.gamesPlayed,
+      minutesPlayed,
       goals: input.goals,
       assists: input.assists,
       mvpAwards: input.mvpAwards,
@@ -781,7 +802,23 @@ export function mergePlayersWithRemote(
     byId.set(p.id, { ...p, active: p.active ?? true });
   }
   for (const p of remotePlayers) {
-    byId.set(p.id, p);
+    const existing = byId.get(p.id);
+    const mergedMinutes =
+      p.minutesPlayed === undefined &&
+      existing?.minutesPlayed !== undefined &&
+      (p.gamesPlayed ?? existing.gamesPlayed) === existing.gamesPlayed
+        ? existing.minutesPlayed
+        : p.minutesPlayed;
+    const mergedPhoto =
+      p.photoUrl === undefined && existing?.photoUrl !== undefined
+        ? existing.photoUrl
+        : p.photoUrl;
+
+    byId.set(p.id, {
+      ...p,
+      ...(mergedMinutes !== undefined ? { minutesPlayed: mergedMinutes } : {}),
+      ...(mergedPhoto !== undefined ? { photoUrl: mergedPhoto } : {}),
+    });
   }
 
   return Array.from(byId.values()).filter((p) => p.active !== false);
@@ -875,7 +912,22 @@ export function calculateClubRecord(matches: MatchItem[]): ClubRecordSummary {
   return { played, wins, draws, losses, goalsFor, goalsAgainst };
 }
 
-export type SquadSortOption = 'number' | 'goals' | 'games' | 'mvp';
+export type SquadSortOption = 'number' | 'goals' | 'games' | 'minutes' | 'mvp';
+
+export const SOCCA_MATCH_MINUTES = 50;
+
+export function getPlayerMinutesPlayed(
+  player: Pick<Player, 'gamesPlayed' | 'minutesPlayed'>,
+): number {
+  if (
+    typeof player.minutesPlayed === 'number' &&
+    Number.isFinite(player.minutesPlayed) &&
+    player.minutesPlayed >= 0
+  ) {
+    return Math.round(player.minutesPlayed);
+  }
+  return Math.max(0, Math.round(player.gamesPlayed ?? 0)) * 40;
+}
 
 export function normalizePlayerPosition(position: string): PlayerPosition {
   if ((VALID_PLAYER_POSITIONS as readonly string[]).includes(position)) {
@@ -891,6 +943,7 @@ export function normalizePlayerPosition(position: string): PlayerPosition {
 
 export interface SquadSummary {
   totalPlayers: number;
+  totalMinutesPlayed: number;
   totalGoals: number;
   totalAssists: number;
   totalMvpAwards: number;
@@ -907,6 +960,7 @@ export function calculateSquadSummary(players: Player[]): SquadSummary {
     Avançado: 0,
   };
 
+  let totalMinutesPlayed = 0;
   let totalGoals = 0;
   let totalAssists = 0;
   let totalMvpAwards = 0;
@@ -915,6 +969,7 @@ export function calculateSquadSummary(players: Player[]): SquadSummary {
   for (const player of players) {
     const pos = normalizePlayerPosition(player.position);
     positionCounts[pos] += 1;
+    totalMinutesPlayed += getPlayerMinutesPlayed(player);
     totalGoals += player.goals ?? 0;
     totalAssists += player.assists ?? 0;
     totalMvpAwards += player.mvpAwards ?? 0;
@@ -925,6 +980,7 @@ export function calculateSquadSummary(players: Player[]): SquadSummary {
 
   return {
     totalPlayers: players.length,
+    totalMinutesPlayed,
     totalGoals,
     totalAssists,
     totalMvpAwards,
@@ -968,8 +1024,15 @@ export function filterAndSortSquadPlayers(
     if (options.sortBy === 'games') {
       const diff = (b.gamesPlayed ?? 0) - (a.gamesPlayed ?? 0);
       if (diff !== 0) return diff;
-      const goalDiff = (b.goals ?? 0) - (a.goals ?? 0);
-      if (goalDiff !== 0) return goalDiff;
+      const minDiff = getPlayerMinutesPlayed(b) - getPlayerMinutesPlayed(a);
+      if (minDiff !== 0) return minDiff;
+      return a.name.localeCompare(b.name, 'pt');
+    }
+    if (options.sortBy === 'minutes') {
+      const diff = getPlayerMinutesPlayed(b) - getPlayerMinutesPlayed(a);
+      if (diff !== 0) return diff;
+      const gamesDiff = (b.gamesPlayed ?? 0) - (a.gamesPlayed ?? 0);
+      if (gamesDiff !== 0) return gamesDiff;
       return a.name.localeCompare(b.name, 'pt');
     }
     if (options.sortBy === 'mvp') {
@@ -992,5 +1055,191 @@ export function filterAndSortSquadPlayers(
     return a.name.localeCompare(b.name, 'pt');
   });
 }
+
+export interface SquadBenchmarks {
+  maxGames: number;
+  maxMinutes: number;
+  maxGoals: number;
+  maxAssists: number;
+  avgGames: number;
+  avgMinutes: number;
+  avgGoals: number;
+  avgAssists: number;
+}
+
+export function calculateSquadBenchmarks(players: Player[]): SquadBenchmarks {
+  if (players.length === 0) {
+    return {
+      maxGames: 1,
+      maxMinutes: 1,
+      maxGoals: 1,
+      maxAssists: 1,
+      avgGames: 0,
+      avgMinutes: 0,
+      avgGoals: 0,
+      avgAssists: 0,
+    };
+  }
+
+  let maxGames = 0;
+  let maxMinutes = 0;
+  let maxGoals = 0;
+  let maxAssists = 0;
+  let sumGames = 0;
+  let sumMinutes = 0;
+  let sumGoals = 0;
+  let sumAssists = 0;
+
+  for (const player of players) {
+    const games = Math.max(0, player.gamesPlayed ?? 0);
+    const mins = getPlayerMinutesPlayed(player);
+    const goals = Math.max(0, player.goals ?? 0);
+    const assists = Math.max(0, player.assists ?? 0);
+
+    maxGames = Math.max(maxGames, games);
+    maxMinutes = Math.max(maxMinutes, mins);
+    maxGoals = Math.max(maxGoals, goals);
+    maxAssists = Math.max(maxAssists, assists);
+
+    sumGames += games;
+    sumMinutes += mins;
+    sumGoals += goals;
+    sumAssists += assists;
+  }
+
+  const count = players.length;
+  return {
+    maxGames: Math.max(1, maxGames),
+    maxMinutes: Math.max(1, maxMinutes),
+    maxGoals: Math.max(1, maxGoals),
+    maxAssists: Math.max(1, maxAssists),
+    avgGames: Number((sumGames / count).toFixed(1)),
+    avgMinutes: Math.round(sumMinutes / count),
+    avgGoals: Number((sumGoals / count).toFixed(1)),
+    avgAssists: Number((sumAssists / count).toFixed(1)),
+  };
+}
+
+export interface PlayerChartMetricItem {
+  key: 'games' | 'minutes' | 'goals' | 'assists';
+  label: string;
+  fullLabel: string;
+  value: number;
+  displayValue: string;
+  unitLabel: string;
+  squadMax: number;
+  squadAvg: number;
+  normalizedValue: number;
+  avgNormalizedValue: number;
+  color: string;
+}
+
+function normalizeMetricToPercent(value: number, max: number): number {
+  if (value <= 0) return 0;
+  const raw = Math.round((value / Math.max(1, max)) * 100);
+  return Math.max(6, Math.min(100, raw));
+}
+
+export function buildPlayerPerformanceChartData(
+  player: Player,
+  benchmarks: SquadBenchmarks,
+): PlayerChartMetricItem[] {
+  const games = Math.max(0, player.gamesPlayed ?? 0);
+  const minutes = getPlayerMinutesPlayed(player);
+  const goals = Math.max(0, player.goals ?? 0);
+  const assists = Math.max(0, player.assists ?? 0);
+
+  return [
+    {
+      key: 'games',
+      label: 'Jogos',
+      fullLabel: 'Jogos realizados',
+      value: games,
+      displayValue: `${games}`,
+      unitLabel: games === 1 ? 'jogo' : 'jogos',
+      squadMax: benchmarks.maxGames,
+      squadAvg: benchmarks.avgGames,
+      normalizedValue: normalizeMetricToPercent(games, benchmarks.maxGames),
+      avgNormalizedValue: normalizeMetricToPercent(benchmarks.avgGames, benchmarks.maxGames),
+      color: '#94A3B8',
+    },
+    {
+      key: 'minutes',
+      label: 'Minutos',
+      fullLabel: 'Minutos jogados',
+      value: minutes,
+      displayValue: `${minutes}'`,
+      unitLabel: 'min',
+      squadMax: benchmarks.maxMinutes,
+      squadAvg: benchmarks.avgMinutes,
+      normalizedValue: normalizeMetricToPercent(minutes, benchmarks.maxMinutes),
+      avgNormalizedValue: normalizeMetricToPercent(benchmarks.avgMinutes, benchmarks.maxMinutes),
+      color: '#E5C158',
+    },
+    {
+      key: 'goals',
+      label: 'Golos',
+      fullLabel: 'Golos marcados',
+      value: goals,
+      displayValue: `${goals}`,
+      unitLabel: goals === 1 ? 'golo' : 'golos',
+      squadMax: benchmarks.maxGoals,
+      squadAvg: benchmarks.avgGoals,
+      normalizedValue: normalizeMetricToPercent(goals, benchmarks.maxGoals),
+      avgNormalizedValue: normalizeMetricToPercent(benchmarks.avgGoals, benchmarks.maxGoals),
+      color: '#D4AF37',
+    },
+    {
+      key: 'assists',
+      label: 'Assist.',
+      fullLabel: 'Assistências',
+      value: assists,
+      displayValue: `${assists}`,
+      unitLabel: assists === 1 ? 'assistência' : 'assistências',
+      squadMax: benchmarks.maxAssists,
+      squadAvg: benchmarks.avgAssists,
+      normalizedValue: normalizeMetricToPercent(assists, benchmarks.maxAssists),
+      avgNormalizedValue: normalizeMetricToPercent(benchmarks.avgAssists, benchmarks.maxAssists),
+      color: '#F4F2EC',
+    },
+  ];
+}
+
+export interface PlayerEfficiencyStats {
+  gamesPlayed: number;
+  minutesPlayed: number;
+  goals: number;
+  assists: number;
+  mvpAwards: number;
+  minutesPerGame: number;
+  goalContributions: number;
+  goalsPerMatch: number;
+  minutesPerGoalContribution: number | null;
+}
+
+export function calculatePlayerEfficiency(player: Player): PlayerEfficiencyStats {
+  const gamesPlayed = Math.max(0, player.gamesPlayed ?? 0);
+  const minutesPlayed = getPlayerMinutesPlayed(player);
+  const goals = Math.max(0, player.goals ?? 0);
+  const assists = Math.max(0, player.assists ?? 0);
+  const mvpAwards = Math.max(0, player.mvpAwards ?? 0);
+  const goalContributions = goals + assists;
+
+  return {
+    gamesPlayed,
+    minutesPlayed,
+    goals,
+    assists,
+    mvpAwards,
+    minutesPerGame: gamesPlayed > 0 ? Math.round(minutesPlayed / gamesPlayed) : 0,
+    goalContributions,
+    goalsPerMatch: gamesPlayed > 0 ? Number((goals / gamesPlayed).toFixed(2)) : 0,
+    minutesPerGoalContribution:
+      goalContributions > 0 && minutesPlayed > 0
+        ? Math.round(minutesPlayed / goalContributions)
+        : null,
+  };
+}
+
 
 

@@ -65,7 +65,7 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'number', 'name', 'nickname', 'position', 'neighborhood',
-        'highlights', 'photoUrl', 'gamesPlayed', 'goals', 'assists', 'mvpAwards',
+        'highlights', 'photoUrl', 'gamesPlayed', 'minutesPlayed', 'goals', 'assists', 'mvpAwards',
         'active', 'updatedAt'
       ]) &&
       data.number is int && data.number >= 0 && data.number <= 99 &&
@@ -76,6 +76,7 @@ service cloud.firestore {
       data.highlights is string && data.highlights.size() >= 2 && data.highlights.size() <= 140 &&
       (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 60000)) &&
       data.gamesPlayed is int && data.gamesPlayed >= 0 && data.gamesPlayed <= 999 &&
+      (!('minutesPlayed' in data) || (data.minutesPlayed is int && data.minutesPlayed >= 0 && data.minutesPlayed <= 99999)) &&
       data.goals is int && data.goals >= 0 && data.goals <= 999 &&
       data.assists is int && data.assists >= 0 && data.assists <= 999 &&
       data.mvpAwards is int && data.mvpAwards >= 0 && data.mvpAwards <= 999 &&
@@ -174,7 +175,7 @@ service cloud.firestore {
       allow update: if isAdmin() && isValidId(playerId) && isValidPlayer(incoming()) && (
         incoming().diff(existing()).affectedKeys().hasOnly([
           'number', 'name', 'nickname', 'position', 'neighborhood',
-          'highlights', 'photoUrl', 'gamesPlayed', 'goals', 'assists', 'mvpAwards',
+          'highlights', 'photoUrl', 'gamesPlayed', 'minutesPlayed', 'goals', 'assists', 'mvpAwards',
           'active', 'updatedAt'
         ])
       );

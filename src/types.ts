@@ -111,6 +111,7 @@ export interface Player {
   highlights: string;
   photoUrl?: string;
   gamesPlayed?: number;
+  minutesPlayed?: number;
   goals?: number;
   assists?: number;
   mvpAwards?: number;

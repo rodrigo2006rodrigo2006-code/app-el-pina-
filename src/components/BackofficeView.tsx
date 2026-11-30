@@ -257,6 +257,7 @@ export function BackofficeView({
   const [playerPosition, setPlayerPosition] = useState<PlayerPosition>('Médio');
   const [playerNeighborhood, setPlayerNeighborhood] = useState('Palmilheira');
   const [playerGames, setPlayerGames] = useState<number>(0);
+  const [playerMinutes, setPlayerMinutes] = useState<number>(0);
   const [playerGoals, setPlayerGoals] = useState<number>(0);
   const [playerAssists, setPlayerAssists] = useState<number>(0);
   const [playerMvpAwards, setPlayerMvpAwards] = useState<number>(0);
@@ -447,6 +448,7 @@ export function BackofficeView({
     setPlayerPosition('Médio');
     setPlayerNeighborhood('Palmilheira');
     setPlayerGames(0);
+    setPlayerMinutes(0);
     setPlayerGoals(0);
     setPlayerAssists(0);
     setPlayerMvpAwards(0);
@@ -471,6 +473,7 @@ export function BackofficeView({
     );
     setPlayerNeighborhood(player.neighborhood || '');
     setPlayerGames(player.gamesPlayed ?? 0);
+    setPlayerMinutes(player.minutesPlayed ?? (player.gamesPlayed ?? 0) * 40);
     setPlayerGoals(player.goals ?? 0);
     setPlayerAssists(player.assists ?? 0);
     setPlayerMvpAwards(player.mvpAwards ?? 0);
@@ -518,6 +521,7 @@ export function BackofficeView({
       position: playerPosition,
       neighborhood: playerNeighborhood,
       gamesPlayed: playerGames,
+      minutesPlayed: playerMinutes,
       goals: playerGoals,
       assists: playerAssists,
       mvpAwards: playerMvpAwards,
@@ -1572,6 +1576,21 @@ export function BackofficeView({
                   </div>
 
                   <div className="space-y-1">
+                    <label htmlFor="pl-minutes" className="block text-xs text-[#A3A6AE]">
+                      Minutos Jogados
+                    </label>
+                    <input
+                      id="pl-minutes"
+                      type="number"
+                      min={0}
+                      max={99999}
+                      value={playerMinutes}
+                      onChange={(e) => setPlayerMinutes(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm font-mono tabular-nums text-[#F4F2EC]"
+                    />
+                  </div>
+
+                  <div className="space-y-1">
                     <label htmlFor="pl-goals" className="block text-xs text-[#A3A6AE]">
                       Golos
                     </label>
@@ -1773,6 +1792,7 @@ export function BackofficeView({
                     <th className="py-3 px-4 font-medium">Atleta</th>
                     <th className="py-3 px-3 font-medium">Posição</th>
                     <th className="py-3 px-2.5 text-center font-medium">J</th>
+                    <th className="py-3 px-2.5 text-center font-medium hidden md:table-cell">Min</th>
                     <th className="py-3 px-2.5 text-center font-medium">G</th>
                     <th className="py-3 px-2.5 text-center font-medium">A</th>
                     <th className="py-3 px-2.5 text-center font-medium hidden sm:table-cell">MVP</th>
@@ -1814,6 +1834,9 @@ export function BackofficeView({
                       <td className="py-3 px-3 text-xs text-[#F4F2EC]">{player.position}</td>
                       <td className="py-3 px-2.5 text-center font-mono tabular-nums text-[#A3A6AE]">
                         {player.gamesPlayed ?? 0}
+                      </td>
+                      <td className="py-3 px-2.5 text-center font-mono tabular-nums text-[#A3A6AE] hidden md:table-cell">
+                        {player.minutesPlayed ?? (player.gamesPlayed ?? 0) * 40}&apos;
                       </td>
                       <td className="py-3 px-2.5 text-center font-mono tabular-nums font-semibold text-[#F4F2EC]">
                         {player.goals ?? 0}

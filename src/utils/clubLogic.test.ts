@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_PLAYER_PHOTO_URL_LENGTH,
+  buildPlayerPerformanceChartData,
   calculateClubRecord,
   calculateCountdownParts,
   calculateMvpStandings,
+  calculatePlayerEfficiency,
+  calculateSquadBenchmarks,
   calculateSquadSummary,
   computeSquareCropMetrics,
   filterAndSortSquadPlayers,
@@ -16,6 +19,8 @@ import {
   getHighlightActionLabel,
   getNextScheduledMatch,
   getPhotoApplauseCount,
+  getPlayerMinutesPlayed,
+  getPlayerPhotoPositionClass,
   getTeamInitials,
   isClubOwner,
   isClubTeamName,
@@ -413,22 +418,30 @@ test('mergeMatchesWithRemote preserves seed matches when remote contains partial
   assert.equal(merged[2].id, 'm1');
 });
 
-test('mergePlayersWithRemote adds new players, updates stats, and filters deactivated players', () => {
+test('mergePlayersWithRemote adds new players, updates stats, preserves seed minutesPlayed/photoUrl when omitted, and filters deactivated players', () => {
   const seed: Player[] = [
-    { id: 'p1', number: 9, name: 'Alexandre Ferreira', position: 'Avançado', highlights: '10 golos', active: true },
-    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '6 golos', active: true },
+    { id: 'p1', number: 9, name: 'Alexandre Ferreira', position: 'Avançado', highlights: '10 golos', gamesPlayed: 11, minutesPlayed: 486, active: true },
+    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '6 golos', gamesPlayed: 10, minutesPlayed: 432, active: true },
+    { id: 'p3', number: 14, name: 'Alexandre Magno', position: 'Defesa', highlights: '8 jogos', gamesPlayed: 8, minutesPlayed: 324, photoUrl: '/assets/team/hopandroll-retrato-14.jpg', active: true },
   ];
   const remote: Player[] = [
-    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '8 golos', goals: 8, active: true },
+    { id: 'p2', number: 6, name: 'Duarte Sousa', position: 'Médio', highlights: '8 golos', gamesPlayed: 11, minutesPlayed: 470, goals: 8, active: true },
+    { id: 'p3', number: 14, name: 'Alexandre Magno', position: 'Defesa', highlights: '8 jogos', gamesPlayed: 8, active: true },
     { id: 'p1', number: 9, name: 'Alexandre Ferreira', position: 'Avançado', highlights: '10 golos', active: false },
     { id: 'joao-silva-11', number: 11, name: 'João Silva', position: 'Ala', highlights: 'Estreia', active: true },
   ];
 
   const merged = mergePlayersWithRemote(seed, remote);
-  assert.equal(merged.length, 2);
+  assert.equal(merged.length, 3);
   assert.equal(merged.some((p) => p.id === 'p1'), false);
   assert.equal(merged.find((p) => p.id === 'p2')?.goals, 8);
+  assert.equal(merged.find((p) => p.id === 'p2')?.minutesPlayed, 470);
+  assert.equal(merged.find((p) => p.id === 'p3')?.minutesPlayed, 324);
+  assert.equal(merged.find((p) => p.id === 'p3')?.photoUrl, '/assets/team/hopandroll-retrato-14.jpg');
   assert.equal(merged.find((p) => p.id === 'joao-silva-11')?.number, 11);
+
+  assert.equal(getPlayerPhotoPositionClass('/assets/team/pintorrolas-capitao-fairplay.jpg'), 'object-[42%_22%]');
+  assert.equal(getPlayerPhotoPositionClass('/assets/team/hopandroll-retrato-28.jpg'), 'object-top');
 });
 
 test('mergeHighlightsWithRemote attaches SPORT.VIDEO feeds and custom clips to both existing and new matches', () => {
@@ -786,5 +799,127 @@ test('filterAndSortSquadPlayers and calculateSquadSummary filter, sort, and summ
   assert.equal(searchByDorsal.length, 1);
   assert.equal(searchByDorsal[0].id, 'p-9');
 });
+
+test('squad performance chart helpers compute minutes, normalized bars, benchmarks, and efficiency', () => {
+  const roster: Player[] = [
+    {
+      id: 'p-1',
+      number: 9,
+      name: 'Alexandre Ferreira',
+      position: 'Avançado',
+      highlights: '11 jogos · 10 golos',
+      gamesPlayed: 11,
+      minutesPlayed: 486,
+      goals: 10,
+      assists: 4,
+      mvpAwards: 2,
+    },
+    {
+      id: 'p-2',
+      number: 1,
+      name: 'Nuno Pinheiro',
+      position: 'Guarda-Redes',
+      highlights: '8 jogos',
+      gamesPlayed: 8,
+      goals: 0,
+      assists: 1,
+      mvpAwards: 0,
+    },
+    {
+      id: 'p-3',
+      number: 0,
+      name: 'Gustavo Almeida',
+      position: 'Médio',
+      highlights: 'Plantel',
+      gamesPlayed: 0,
+      minutesPlayed: 0,
+      goals: 0,
+      assists: 0,
+      mvpAwards: 0,
+    },
+  ];
+
+  // Explicit vs fallback minutes calculation
+  assert.equal(getPlayerMinutesPlayed(roster[0]), 486);
+  assert.equal(getPlayerMinutesPlayed(roster[1]), 320); // 8 * 40 fallback
+  assert.equal(getPlayerMinutesPlayed(roster[2]), 0);
+
+  // Squad summary & sorting by minutes
+  const summary = calculateSquadSummary(roster);
+  assert.equal(summary.totalMinutesPlayed, 806);
+
+  const byMinutes = filterAndSortSquadPlayers(roster, {
+    position: 'Todos',
+    search: '',
+    sortBy: 'minutes',
+  });
+  assert.deepEqual(
+    byMinutes.map((p) => p.id),
+    ['p-1', 'p-2', 'p-3'],
+  );
+
+  // Benchmarks and normalized chart series
+  const benchmarks = calculateSquadBenchmarks(roster);
+  assert.equal(benchmarks.maxGames, 11);
+  assert.equal(benchmarks.maxMinutes, 486);
+  assert.equal(benchmarks.maxGoals, 10);
+  assert.equal(benchmarks.maxAssists, 4);
+  assert.equal(benchmarks.avgMinutes, 269);
+
+  const chartLeader = buildPlayerPerformanceChartData(roster[0], benchmarks);
+  assert.equal(chartLeader.length, 4);
+  assert.deepEqual(
+    chartLeader.map((m) => [m.key, m.value, m.normalizedValue]),
+    [
+      ['games', 11, 100],
+      ['minutes', 486, 100],
+      ['goals', 10, 100],
+      ['assists', 4, 100],
+    ],
+  );
+
+  const chartZero = buildPlayerPerformanceChartData(roster[2], benchmarks);
+  assert.deepEqual(
+    chartZero.map((m) => m.normalizedValue),
+    [0, 0, 0, 0],
+  );
+
+  // Efficiency metrics
+  const eff = calculatePlayerEfficiency(roster[0]);
+  assert.equal(eff.minutesPerGame, 44);
+  assert.equal(eff.goalContributions, 14);
+  assert.equal(eff.goalsPerMatch, 0.91);
+  assert.equal(eff.minutesPerGoalContribution, 35);
+
+  const effZero = calculatePlayerEfficiency(roster[2]);
+  assert.equal(effZero.minutesPerGoalContribution, null);
+
+  // Validation for explicit and negative minutesPlayed
+  const validMinutes = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 5,
+    minutesPlayed: 212,
+    goals: 2,
+    assists: 1,
+    mvpAwards: 0,
+  });
+  assert.equal(validMinutes.valid, true);
+  assert.equal(validMinutes.data?.minutesPlayed, 212);
+
+  const invalidMinutes = validateSquadPlayerInput({
+    name: 'Diogo Tavares',
+    number: 19,
+    position: 'Ala',
+    gamesPlayed: 5,
+    minutesPlayed: -10,
+    goals: 2,
+    assists: 1,
+    mvpAwards: 0,
+  });
+  assert.equal(invalidMinutes.valid, false);
+});
+
 
 
