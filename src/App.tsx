@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AccountModal } from './components/AccountModal';
 import { BackofficeView } from './components/BackofficeView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FanAppView } from './components/FanAppView';
 import { Header } from './components/Header';
+import { LegalModal } from './components/LegalModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { useClubStore } from './services/clubStore';
 import { AppMode, BackofficeTab, FanTab } from './types';
 
@@ -11,6 +15,8 @@ function ClubFanApp() {
   const [mode, setMode] = useState<AppMode>('fan');
   const [fanTab, setFanTab] = useState<FanTab>('matches');
   const [backofficeTab, setBackofficeTab] = useState<BackofficeTab>('matches');
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [legalModalSection, setLegalModalSection] = useState<'terms' | 'privacy' | null>(null);
 
   useEffect(() => {
     if (mode === 'backoffice' && !store.isAdmin) {
@@ -62,8 +68,34 @@ function ClubFanApp() {
         user={store.user}
         isAdmin={store.isAdmin}
         onNavigate={handleHeaderNavigate}
-        onSignIn={store.signInGoogle}
+        onOpenAccountModal={() => setAccountModalOpen(true)}
+      />
+
+      <AccountModal
+        open={accountModalOpen}
+        user={store.user}
+        isOwner={store.isOwner}
+        isAdmin={store.isAdmin}
+        isDemoMode={store.isDemoMode}
+        adminRole={store.adminRole}
+        authError={store.authError}
+        onClose={() => setAccountModalOpen(false)}
+        onSignInGoogle={store.signInGoogle}
+        onSignInDemo={store.signInDemoProfessor}
         onSignOut={store.signOutGoogle}
+        onOpenBackoffice={(tab = 'matches') => {
+          if (!store.isAdmin) return;
+          setBackofficeTab(tab);
+          setMode('backoffice');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onOpenLegal={(section) => setLegalModalSection(section)}
+      />
+
+      <LegalModal
+        open={legalModalSection !== null}
+        initialSection={legalModalSection ?? 'terms'}
+        onClose={() => setLegalModalSection(null)}
       />
 
       {store.authError && (
@@ -78,12 +110,17 @@ function ClubFanApp() {
         {mode === 'backoffice' && store.isAdmin ? (
           <BackofficeView
             user={store.user}
+            isOwner={store.isOwner}
             isAdmin={store.isAdmin}
+            isDemoMode={store.isDemoMode}
+            adminRole={store.adminRole}
             initialTab={backofficeTab}
             matches={store.matches}
             players={store.players}
             highlightsByMatch={store.highlightsByMatch}
             reservations={store.reservations}
+            adminAccounts={store.adminAccounts}
+            adminActivations={store.adminActivations}
             onUpdateMatch={store.updateMatch}
             onAddMatch={store.addMatch}
             onDeleteMatch={store.deleteMatch}
@@ -94,6 +131,9 @@ function ClubFanApp() {
             onDeleteHighlightClip={store.deleteHighlightClip}
             onImportSportVideoClips={store.importSportVideoClips}
             onUpdateReservationStatus={store.updateReservationStatus}
+            onCreateAdminAccount={store.createAdminAccount}
+            onUpdateAdminAccount={store.updateAdminAccount}
+            onDeleteAdminAccount={store.deleteAdminAccount}
             onSwitchToFanApp={() => {
               setMode('fan');
               setFanTab('matches');
@@ -173,9 +213,19 @@ function ClubFanApp() {
                 Backoffice
               </button>
             )}
+            <PWAInstallButton variant="footer" />
+            <button
+              type="button"
+              onClick={() => setLegalModalSection('terms')}
+              className="hover:text-[#F4F2EC] transition-colors"
+            >
+              Termos e Privacidade
+            </button>
           </div>
         </div>
       </footer>
+
+      <OfflineIndicator />
     </div>
   );
 }

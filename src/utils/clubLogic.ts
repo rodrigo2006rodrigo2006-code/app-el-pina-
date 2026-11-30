@@ -1,4 +1,7 @@
 import {
+  AdminAccount,
+  AdminActivationRecord,
+  AdminRole,
   HighlightAction,
   HighlightClip,
   Locality,
@@ -1240,6 +1243,160 @@ export function calculatePlayerEfficiency(player: Player): PlayerEfficiencyStats
         : null,
   };
 }
+
+export const VALID_ADMIN_ROLES: readonly AdminRole[] = [
+  'Administrador Geral',
+  'Treinador Principal',
+  'Gestor de Plantel',
+  'Dono do Clube',
+] as const;
+
+export interface AdminAccountInput {
+  displayName: string;
+  email: string;
+  role: AdminRole;
+  active?: boolean;
+}
+
+export interface ValidatedAdminAccount {
+  displayName: string;
+  email: string;
+  role: AdminRole;
+  active: boolean;
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function validateAdminAccountInput(
+  input: AdminAccountInput,
+  existingEmails: string[],
+  ownerEmail: string,
+): { valid: boolean; error?: string; data?: ValidatedAdminAccount } {
+  const displayName = input.displayName.trim();
+  const email = normalizeEmail(input.email);
+
+  if (displayName.length < 2 || displayName.length > 60) {
+    return {
+      valid: false,
+      error: 'Indica o nome do administrador (entre 2 e 60 caracteres).',
+    };
+  }
+
+  if (
+    email.length < 5 ||
+    email.length > 120 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return {
+      valid: false,
+      error: 'Indica um endereço de email Google válido (ex: nome@gmail.com).',
+    };
+  }
+
+  if (email === normalizeEmail(ownerEmail)) {
+    return {
+      valid: false,
+      error: 'Este email já pertence à conta principal do Dono do Clube.',
+    };
+  }
+
+  if (existingEmails.some((e) => normalizeEmail(e) === email)) {
+    return {
+      valid: false,
+      error: 'Já existe uma conta de administração registada com este email.',
+    };
+  }
+
+  if (!VALID_ADMIN_ROLES.includes(input.role)) {
+    return { valid: false, error: 'Seleciona um cargo válido para a conta.' };
+  }
+
+  return {
+    valid: true,
+    data: {
+      displayName,
+      email,
+      role: input.role,
+      active: input.active ?? true,
+    },
+  };
+}
+
+export interface ResolvedAdminSession {
+  isOwner: boolean;
+  isAdmin: boolean;
+  role: AdminRole | null;
+  activeInvite: AdminAccount | null;
+}
+
+export function resolveAdminSessionStatus(
+  user: { email?: string | null; emailVerified?: boolean; uid?: string } | null | undefined,
+  ownerEmail: string,
+  invites: AdminAccount[],
+  activationDoc?: AdminActivationRecord | null,
+): ResolvedAdminSession {
+  if (!user?.email || !user.emailVerified) {
+    return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
+  }
+
+  if (isClubOwner(user, ownerEmail)) {
+    return {
+      isOwner: true,
+      isAdmin: true,
+      role: 'Dono do Clube',
+      activeInvite: null,
+    };
+  }
+
+  const normalized = normalizeEmail(user.email);
+  const activeInvite =
+    invites.find((inv) => normalizeEmail(inv.email) === normalized && inv.active) || null;
+
+  if (!activeInvite) {
+    return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
+  }
+
+  const isActivated =
+    activationDoc != null &&
+    activationDoc.active &&
+    activationDoc.inviteId === activeInvite.id &&
+    normalizeEmail(activationDoc.email) === normalized;
+
+  return {
+    isOwner: false,
+    isAdmin: isActivated,
+    role: isActivated ? activeInvite.role : null,
+    activeInvite,
+  };
+}
+
+export const DEMO_PREVIEW_ACCOUNT = {
+  displayName: "Direção El Pina d'Or",
+  email: 'professor@elpinador.pt',
+  code: 'Pina2026!',
+  role: 'Administrador Geral' as AdminRole,
+} as const;
+
+export function validateDemoPreviewLogin(
+  email: string,
+  code: string,
+): { valid: boolean; error?: string } {
+  const normalizedEmail = normalizeEmail(email);
+  const trimmedCode = code.trim();
+  if (
+    normalizedEmail !== DEMO_PREVIEW_ACCOUNT.email ||
+    trimmedCode !== DEMO_PREVIEW_ACCOUNT.code
+  ) {
+    return {
+      valid: false,
+      error: 'Email ou palavra-passe inválidos.',
+    };
+  }
+  return { valid: true };
+}
+
 
 
 

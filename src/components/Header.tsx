@@ -1,16 +1,15 @@
-import { User } from 'firebase/auth';
-import { AppMode, FanTab } from '../types';
+import { AppMode, ClubUserView, FanTab } from '../types';
 import { CLUB_CREST_URL } from '../data/seedData';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ResilientImage } from './ResilientImage';
 
 interface HeaderProps {
   mode: AppMode;
   activeTab: FanTab;
-  user: User | null;
+  user: ClubUserView | null;
   isAdmin: boolean;
   onNavigate: (target: 'fan' | 'squad' | 'shop' | 'gallery' | 'backoffice') => void;
-  onSignIn: () => void;
-  onSignOut: () => void;
+  onOpenAccountModal: () => void;
 }
 
 export function Header({
@@ -19,19 +18,18 @@ export function Header({
   user,
   isAdmin,
   onNavigate,
-  onSignIn,
-  onSignOut,
+  onOpenAccountModal,
 }: HeaderProps) {
   const firstName = user?.displayName?.split(' ')[0] || 'Conta';
 
   return (
     <header className="sticky top-0 z-40 h-14 bg-[#0B0C0E]/90 backdrop-blur-md border-b border-white/10">
-      <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+      <div className="max-w-7xl mx-auto h-full px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Single-line Brand Wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('fan')}
-          className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#D4AF37] rounded-md"
+          className="flex items-center gap-2 sm:gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#D4AF37] rounded-md"
         >
           <span className="w-8 h-8 rounded-full bg-white p-0.5 border border-[#D4AF37]/75 flex items-center justify-center overflow-hidden shrink-0">
             <ResilientImage
@@ -41,7 +39,7 @@ export function Header({
               fallbackLabel="EP"
             />
           </span>
-          <span className="font-display text-xl font-bold tracking-tight text-[#F4F2EC] whitespace-nowrap shrink-0">
+          <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-[#F4F2EC] whitespace-nowrap shrink-0">
             El Pina d&apos;Or FC
           </span>
         </button>
@@ -110,21 +108,26 @@ export function Header({
           )}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0">
+        {/* Zone 3: Single Primary Action (+ conditional PWA install) */}
+        <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton variant="header" />
           {user ? (
             <button
               type="button"
-              onClick={onSignOut}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#1C1F26] text-[#F4F2EC] border border-white/15 hover:border-[#D4AF37]/60 transition-colors whitespace-nowrap shrink-0"
+              onClick={onOpenAccountModal}
+              className={`min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                isAdmin
+                  ? 'bg-[#1C1F26] text-[#D4AF37] border-[#D4AF37]/50 hover:border-[#D4AF37]'
+                  : 'bg-[#1C1F26] text-[#F4F2EC] border-white/15 hover:border-[#D4AF37]/60'
+              }`}
             >
-              {firstName} · Sair
+              {firstName} · {isAdmin ? 'Admin' : 'Conta'}
             </button>
           ) : (
             <button
               type="button"
-              onClick={onSignIn}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] transition-colors whitespace-nowrap shrink-0"
+              onClick={onOpenAccountModal}
+              className="min-h-[38px] px-4 py-1.5 text-xs font-semibold rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] transition-colors whitespace-nowrap shrink-0"
             >
               Entrar
             </button>

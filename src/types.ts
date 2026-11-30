@@ -10,7 +10,7 @@ export type ReservationStatus = 'pending' | 'confirmed' | 'picked_up';
 
 export type AppMode = 'fan' | 'backoffice';
 
-export type BackofficeTab = 'matches' | 'squad' | 'highlights' | 'shop';
+export type BackofficeTab = 'matches' | 'squad' | 'highlights' | 'shop' | 'admins';
 
 export type FanTab = 'matches' | 'squad' | 'mvp' | 'chants' | 'shop' | 'gallery';
 
@@ -167,4 +167,38 @@ export interface MerchReservation {
   status: ReservationStatus;
   ownerUid: string;
   createdAt: string;
+}
+
+export type AdminRole =
+  | 'Dono do Clube'
+  | 'Administrador Geral'
+  | 'Treinador Principal'
+  | 'Gestor de Plantel';
+
+export interface AdminAccount {
+  id: string;
+  displayName: string;
+  email: string;
+  role: AdminRole;
+  active: boolean;
+  invitedByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminActivationRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  inviteId: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClubUserView {
+  displayName: string | null;
+  email: string | null;
+  isDemo?: boolean;
 }

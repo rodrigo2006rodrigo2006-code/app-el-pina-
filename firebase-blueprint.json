@@ -179,6 +179,45 @@
         "ownerUid",
         "createdAt"
       ]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Conta de administração autorizada pelo Dono do Clube para aceder ao Backoffice.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "role": {
+          "type": "string",
+          "enum": ["Dono do Clube", "Administrador Geral", "Treinador Principal", "Gestor de Plantel"],
+          "maxLength": 32
+        },
+        "active": { "type": "boolean" },
+        "invitedByEmail": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "email", "role", "active", "invitedByEmail", "createdAt", "updatedAt"]
+    },
+    "AdminActivation": {
+      "title": "AdminActivation",
+      "description": "Ligação verificada entre o UID Firebase Auth de um administrador e o respetivo convite ativo.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "role": {
+          "type": "string",
+          "enum": ["Dono do Clube", "Administrador Geral", "Treinador Principal", "Gestor de Plantel"],
+          "maxLength": 32
+        },
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "inviteId", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -205,6 +244,14 @@
     "/merchReservations/{reservationId}": {
       "schema": { "$ref": "#/entities/MerchReservation" },
       "description": "Reservas de camisolas e cachecóis na Loja do Clube."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Contas de administração criadas pelo dono do clube com controlo de ativação/revogação."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminActivation" },
+      "description": "Ativações verificadas por UID para contas de administração do clube."
     }
   }
 }

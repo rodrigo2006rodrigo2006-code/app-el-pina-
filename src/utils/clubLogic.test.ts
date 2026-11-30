@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEMO_PREVIEW_ACCOUNT,
   MAX_PLAYER_PHOTO_URL_LENGTH,
   buildPlayerPerformanceChartData,
   calculateClubRecord,
@@ -27,10 +28,14 @@ import {
   mergeHighlightsWithRemote,
   mergeMatchesWithRemote,
   mergePlayersWithRemote,
+  normalizeEmail,
   parseSportVideoGameId,
+  resolveAdminSessionStatus,
   resolveTeamCrestUrl,
   slugifyPlayerId,
   stepGalleryIndex,
+  validateAdminAccountInput,
+  validateDemoPreviewLogin,
   validateHighlightClipInput,
   validateHighlightFeedInput,
   validateMatchScoreUpdate,
@@ -38,7 +43,7 @@ import {
   validateNewMatchInput,
   validateSquadPlayerInput,
 } from './clubLogic';
-import { MatchHighlightFeed, MatchItem, MerchItem, Player, TeamPhoto } from '../types';
+import { AdminAccount, AdminActivationRecord, MatchHighlightFeed, MatchItem, MerchItem, Player, TeamPhoto } from '../types';
 
 const samplePlayers: Player[] = [
   { id: 'p1', number: 10, name: 'Rodrigo Pina', position: 'Médio Ofensivo', neighborhood: 'Palmilheira', highlights: '2 assistências' },
@@ -920,6 +925,130 @@ test('squad performance chart helpers compute minutes, normalized bars, benchmar
   });
   assert.equal(invalidMinutes.valid, false);
 });
+
+test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, invite, and revocation rules', () => {
+  const ownerEmail = 'rodrigo2006RODRIGO2006@gmail.com';
+  const existingEmails = ['treinador@gmail.com'];
+
+  const valid = validateAdminAccountInput(
+    {
+      displayName: '  Tiago Direção  ',
+      email: '  TIAGO.ADMIN@gmail.com ',
+      role: 'Administrador Geral',
+    },
+    existingEmails,
+    ownerEmail,
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.data?.displayName, 'Tiago Direção');
+  assert.equal(valid.data?.email, 'tiago.admin@gmail.com');
+  assert.equal(valid.data?.active, true);
+
+  const dupOwner = validateAdminAccountInput(
+    { displayName: 'Rodrigo', email: 'rodrigo2006rodrigo2006@gmail.com', role: 'Administrador Geral' },
+    existingEmails,
+    ownerEmail,
+  );
+  assert.equal(dupOwner.valid, false);
+
+  const dupInvite = validateAdminAccountInput(
+    { displayName: 'Treinador', email: 'TREINADOR@gmail.com', role: 'Treinador Principal' },
+    existingEmails,
+    ownerEmail,
+  );
+  assert.equal(dupInvite.valid, false);
+
+  const badEmail = validateAdminAccountInput(
+    { displayName: 'Fake', email: 'nao-e-email', role: 'Gestor de Plantel' },
+    existingEmails,
+    ownerEmail,
+  );
+  assert.equal(badEmail.valid, false);
+
+  const invites: AdminAccount[] = [
+    {
+      id: 'adm_1',
+      displayName: 'Rodrigo Coutinho',
+      email: 'treinador@gmail.com',
+      role: 'Treinador Principal',
+      active: true,
+      invitedByEmail: normalizeEmail(ownerEmail),
+      createdAt: '2026-11-30T10:00:00Z',
+      updatedAt: '2026-11-30T10:00:00Z',
+    },
+  ];
+  const activation: AdminActivationRecord = {
+    uid: 'uid_coach_1',
+    email: 'treinador@gmail.com',
+    displayName: 'Rodrigo Coutinho',
+    role: 'Treinador Principal',
+    inviteId: 'adm_1',
+    active: true,
+    createdAt: '2026-11-30T10:05:00Z',
+    updatedAt: '2026-11-30T10:05:00Z',
+  };
+
+  // Owner always resolves as full owner admin
+  const ownerSession = resolveAdminSessionStatus(
+    { email: ownerEmail, emailVerified: true, uid: 'uid_owner' },
+    ownerEmail,
+    invites,
+    null,
+  );
+  assert.equal(ownerSession.isOwner, true);
+  assert.equal(ownerSession.isAdmin, true);
+  assert.equal(ownerSession.role, 'Dono do Clube');
+
+  // Invited admin with matching activation resolves as admin
+  const invitedSession = resolveAdminSessionStatus(
+    { email: 'TREINADOR@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
+    ownerEmail,
+    invites,
+    activation,
+  );
+  assert.equal(invitedSession.isOwner, false);
+  assert.equal(invitedSession.isAdmin, true);
+  assert.equal(invitedSession.role, 'Treinador Principal');
+
+  // Suspended invite immediately revokes admin access even if activation doc exists
+  const suspendedSession = resolveAdminSessionStatus(
+    { email: 'treinador@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
+    ownerEmail,
+    [{ ...invites[0], active: false }],
+    activation,
+  );
+  assert.equal(suspendedSession.isAdmin, false);
+  assert.equal(suspendedSession.role, null);
+
+  // Unverified email never gets admin
+  const unverifiedSession = resolveAdminSessionStatus(
+    { email: 'treinador@gmail.com', emailVerified: false, uid: 'uid_coach_1' },
+    ownerEmail,
+    invites,
+    activation,
+  );
+  assert.equal(unverifiedSession.isAdmin, false);
+});
+
+test('validateDemoPreviewLogin validates fake professor evaluation credentials', () => {
+  assert.equal(
+    validateDemoPreviewLogin(DEMO_PREVIEW_ACCOUNT.email, DEMO_PREVIEW_ACCOUNT.code).valid,
+    true,
+  );
+  assert.equal(
+    validateDemoPreviewLogin('  PROFESSOR@ELPINADOR.PT ', ` ${DEMO_PREVIEW_ACCOUNT.code} `).valid,
+    true,
+  );
+  assert.equal(
+    validateDemoPreviewLogin(DEMO_PREVIEW_ACCOUNT.email, 'errada').valid,
+    false,
+  );
+  assert.equal(
+    validateDemoPreviewLogin('outro@gmail.com', DEMO_PREVIEW_ACCOUNT.code).valid,
+    false,
+  );
+});
+
 
 
 

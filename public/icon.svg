@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="16" fill="#0B0C0E" />
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="#D4AF37" stroke-width="2" stroke-opacity="0.7" />
+  <path d="M32 10L50 18V33C50 44.5 41.8 52.4 32 55C22.2 52.4 14 44.5 14 33V18L32 10Z" fill="#14161B" stroke="#D4AF37" stroke-width="2.2" />
+  <text x="32" y="38" text-anchor="middle" fill="#D4AF37" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" letter-spacing="0.5">EP</text>
+</svg>
