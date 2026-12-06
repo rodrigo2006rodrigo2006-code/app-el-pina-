@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   UserCheck,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import { AdminRole, ClubUserView } from '../types';
@@ -20,6 +21,7 @@ import { EmailAuthMode, validateEmailAuthInput } from '../utils/clubLogic';
 interface AccountModalProps {
   open: boolean;
   user: ClubUserView | null;
+  isOwner: boolean;
   isAdmin: boolean;
   adminRole: AdminRole | null;
   authError: string | null;
@@ -36,13 +38,14 @@ interface AccountModalProps {
   onResendVerification: () => Promise<boolean>;
   onRefreshAuthUser: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
-  onOpenBackoffice: (tab?: 'matches' | 'squad') => void;
+  onOpenBackoffice: (tab?: 'matches' | 'squad' | 'admins') => void;
   onOpenLegal?: (section: 'terms' | 'privacy') => void;
 }
 
 export function AccountModal({
   open,
   user,
+  isOwner,
   isAdmin,
   adminRole,
   authError,
@@ -431,25 +434,25 @@ export function AccountModal({
               </form>
 
               <p className="text-[11px] text-[#A3A6AE] leading-relaxed">
-                Cria conta para votar no Homem do Jogo e guardar reservas na Loja do Clube. O Backoffice é exclusivo da conta principal do clube.
+                Cria conta para votar no Homem do Jogo e guardar reservas na Loja do Clube. O Backoffice é exclusivo de contas autorizadas pela direção.
               </p>
             </div>
           </div>
         ) : isAdmin ? (
-          /* Signed In as Verified Club Owner */
+          /* Signed In as Verified Admin / Owner */
           <div className="space-y-4">
             <div className="rounded-xl border border-[#D4AF37]/40 bg-[#0B0C0E] p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D4AF37]">
                   <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  {adminRole || 'Dono do Clube'}
+                  {adminRole || 'Administrador'}
                 </span>
                 <span className="text-[11px] font-mono text-emerald-400">
                   Sessão Verificada
                 </span>
               </div>
               <p className="text-sm font-semibold text-[#F4F2EC]">
-                {user.displayName || 'Dono do Clube'}
+                {user.displayName || 'Administrador do Clube'}
               </p>
               <p className="text-xs font-mono text-[#A3A6AE] break-all">
                 {user.email}
@@ -468,6 +471,20 @@ export function AccountModal({
                 <ShieldCheck className="w-4 h-4" aria-hidden="true" />
                 Abrir Backoffice do Clube
               </button>
+
+              {isOwner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenBackoffice('admins');
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#D4AF37]/40 bg-[#0B0C0E] text-[#F4F2EC] hover:border-[#D4AF37] text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <Users className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
+                  Criar ou Gerir Contas de Administração
+                </button>
+              )}
 
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <button

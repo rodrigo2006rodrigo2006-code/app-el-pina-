@@ -999,18 +999,28 @@ test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, inv
   assert.equal(ownerSession.isAdmin, true);
   assert.equal(ownerSession.role, 'Dono do Clube');
 
-  // Even previously-invited or activated secondary accounts MUST NOT receive Backoffice access
-  const secondarySession = resolveAdminSessionStatus(
+  // Invited admin with matching activation resolves as admin
+  const invitedSession = resolveAdminSessionStatus(
     { email: 'TREINADOR@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
     ownerEmail,
     invites,
     activation,
   );
-  assert.equal(secondarySession.isOwner, false);
-  assert.equal(secondarySession.isAdmin, false);
-  assert.equal(secondarySession.role, null);
+  assert.equal(invitedSession.isOwner, false);
+  assert.equal(invitedSession.isAdmin, true);
+  assert.equal(invitedSession.role, 'Treinador Principal');
 
-  // Unverified email never gets admin (even if email matches owner)
+  // Suspended invite immediately revokes admin access even if activation doc exists
+  const suspendedSession = resolveAdminSessionStatus(
+    { email: 'treinador@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
+    ownerEmail,
+    [{ ...invites[0], active: false }],
+    activation,
+  );
+  assert.equal(suspendedSession.isAdmin, false);
+  assert.equal(suspendedSession.role, null);
+
+  // Unverified email never gets admin (even if email matches owner or invite)
   const unverifiedOwnerSession = resolveAdminSessionStatus(
     { email: ownerEmail, emailVerified: false, uid: 'uid_spoof' },
     ownerEmail,
@@ -1019,9 +1029,17 @@ test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, inv
   );
   assert.equal(unverifiedOwnerSession.isAdmin, false);
   assert.equal(unverifiedOwnerSession.isOwner, false);
+
+  const unverifiedInvitedSession = resolveAdminSessionStatus(
+    { email: 'treinador@gmail.com', emailVerified: false, uid: 'uid_coach_1' },
+    ownerEmail,
+    invites,
+    activation,
+  );
+  assert.equal(unverifiedInvitedSession.isAdmin, false);
 });
 
-test('resolveAdminSessionStatus denies Backoffice access to anonymous users, fans, and non-owner accounts', () => {
+test('resolveAdminSessionStatus denies Backoffice access to anonymous users, fans, and unactivated invites', () => {
   const ownerEmail = 'rodrigo2006rodrigo2006@gmail.com';
   const invites = [
     {
@@ -1048,7 +1066,7 @@ test('resolveAdminSessionStatus denies Backoffice access to anonymous users, fan
   );
   assert.equal(
     resolveAdminSessionStatus(
-      { email: 'direcao@gmail.com', emailVerified: true, uid: 'uid_other' },
+      { email: 'direcao@gmail.com', emailVerified: true, uid: 'uid_unactivated' },
       ownerEmail,
       invites,
       null,

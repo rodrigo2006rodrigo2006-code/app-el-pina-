@@ -38,6 +38,9 @@ import {
   SQUAD_PLAYERS,
 } from '../data/seedData';
 import {
+  AdminAccount,
+  AdminActivationRecord,
+  AdminRole,
   ClubUserView,
   HighlightAction,
   HighlightClip,
@@ -53,6 +56,7 @@ import {
   ReservationStatus,
 } from '../types';
 import {
+  AdminAccountInput,
   HighlightClipInput,
   VALID_PLAYER_POSITIONS,
   ValidatedSquadPlayer,
@@ -65,6 +69,7 @@ import {
   parseSportVideoGameId,
   resolveAdminSessionStatus,
   slugifyPlayerId,
+  validateAdminAccountInput,
   validateHighlightClipInput,
   validateHighlightFeedInput,
 } from '../utils/clubLogic';
@@ -152,13 +157,26 @@ export function useClubStore() {
   );
 
   const [authVersion, setAuthVersion] = useState(0);
+  const [remoteAdminInvites, setRemoteAdminInvites] = useState<AdminAccount[]>([]);
+  const [selfActivationDoc, setSelfActivationDoc] = useState<AdminActivationRecord | null>(null);
+  const [adminActivations, setAdminActivations] = useState<AdminActivationRecord[]>([]);
 
-  const adminSession = useMemo(
-    () => resolveAdminSessionStatus(user, ADMIN_EMAIL),
+  const isOwner = useMemo(
+    () => isClubOwner(user, ADMIN_EMAIL),
     [user, authVersion],
   );
 
-  const isOwner = adminSession.isOwner;
+  const adminAccounts = useMemo(() => {
+    const byId = new Map<string, AdminAccount>();
+    for (const inv of remoteAdminInvites) byId.set(inv.id, inv);
+    return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [remoteAdminInvites]);
+
+  const adminSession = useMemo(
+    () => resolveAdminSessionStatus(user, ADMIN_EMAIL, adminAccounts, selfActivationDoc),
+    [adminAccounts, authVersion, selfActivationDoc, user],
+  );
+
   const isLiveFirebaseAdmin = adminSession.isAdmin;
   const isAdmin = isLiveFirebaseAdmin;
   const adminRole = isLiveFirebaseAdmin ? adminSession.role : null;
@@ -282,6 +300,115 @@ export function useClubStore() {
     };
   }, []);
 
+
+  // Listen to adminInvites & /admins activation docs for verified users
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !user.email) {
+      setRemoteAdminInvites([]);
+      setSelfActivationDoc(null);
+      setAdminActivations([]);
+      return;
+    }
+
+    const invitesPath = 'adminInvites';
+    const userEmailLower = normalizeEmail(user.email);
+    const inviteQuery = isOwner
+      ? collection(db, invitesPath)
+      : query(collection(db, invitesPath), where('email', '==', userEmailLower));
+
+    const unsubInvites = onSnapshot(
+      inviteQuery,
+      (snapshot) => {
+        const docs: AdminAccount[] = snapshot.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<AdminAccount, 'id'>),
+        }));
+        setRemoteAdminInvites(docs);
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else if (!error.message.includes('PERMISSION_DENIED')) {
+          handleFirestoreError(error, OperationType.LIST, invitesPath);
+        }
+      },
+    );
+
+    const selfAdminRef = doc(db, 'admins', user.uid);
+    const unsubSelfAdmin = onSnapshot(
+      selfAdminRef,
+      (snap) => {
+        if (snap.exists()) {
+          setSelfActivationDoc(snap.data() as AdminActivationRecord);
+        } else {
+          setSelfActivationDoc(null);
+        }
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else if (!error.message.includes('PERMISSION_DENIED')) {
+          handleFirestoreError(error, OperationType.GET, `admins/${user.uid}`);
+        }
+      },
+    );
+
+    let unsubAllAdmins = () => {};
+    if (isOwner) {
+      unsubAllAdmins = onSnapshot(
+        collection(db, 'admins'),
+        (snapshot) => {
+          setAdminActivations(snapshot.docs.map((d) => d.data() as AdminActivationRecord));
+        },
+        () => {
+          // Ignore non-critical listener issues
+        },
+      );
+    } else {
+      setAdminActivations([]);
+    }
+
+    return () => {
+      unsubInvites();
+      unsubSelfAdmin();
+      unsubAllAdmins();
+    };
+  }, [authReady, authVersion, isOwner, user]);
+
+  // Auto-activate /admins/{uid} when an invited verified user signs in
+  useEffect(() => {
+    if (!authReady || !user || !user.emailVerified || !user.email || isOwner || !firebaseOnline) {
+      return;
+    }
+    const matchingInvite = remoteAdminInvites.find(
+      (inv) => normalizeEmail(inv.email) === normalizeEmail(user.email || '') && inv.active,
+    );
+    if (!matchingInvite) return;
+
+    const alreadyLinked =
+      selfActivationDoc != null &&
+      selfActivationDoc.active &&
+      selfActivationDoc.inviteId === matchingInvite.id &&
+      selfActivationDoc.role === matchingInvite.role;
+
+    if (alreadyLinked) return;
+
+    const nowIso = new Date().toISOString();
+    const activationPayload: AdminActivationRecord = {
+      uid: user.uid,
+      email: normalizeEmail(user.email),
+      displayName: matchingInvite.displayName,
+      role: matchingInvite.role,
+      inviteId: matchingInvite.id,
+      active: true,
+      createdAt: selfActivationDoc?.createdAt || nowIso,
+      updatedAt: nowIso,
+    };
+
+    void setDoc(doc(db, 'admins', user.uid), activationPayload).catch(() => {
+      // Handled gracefully if rules/connection disallow
+    });
+  }, [authReady, authVersion, firebaseOnline, isOwner, remoteAdminInvites, selfActivationDoc, user]);
 
   // Listen to merch reservations (full collection for owner/admin, owner-scoped query for fans)
   useEffect(() => {
@@ -453,6 +580,103 @@ export function useClubStore() {
       await signOut(auth);
     }
   }, [user]);
+
+  const createAdminAccount = useCallback(
+    async (input: AdminAccountInput): Promise<AdminAccount> => {
+      if (!isOwner || !user?.email) {
+        throw new Error('Apenas o Dono do Clube pode criar contas de administração.');
+      }
+      const check = validateAdminAccountInput(
+        input,
+        adminAccounts.map((a) => a.email),
+        ADMIN_EMAIL,
+      );
+      if (!check.valid || !check.data) {
+        throw new Error(check.error || 'Dados inválidos.');
+      }
+
+      const id = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const nowIso = new Date().toISOString();
+      const payload = {
+        displayName: check.data.displayName,
+        email: check.data.email,
+        role: check.data.role,
+        active: check.data.active,
+        invitedByEmail: normalizeEmail(user.email),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const created: AdminAccount = { id, ...payload };
+
+      if (firebaseOnline) {
+        try {
+          await setDoc(doc(db, 'adminInvites', id), payload);
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `adminInvites/${id}`);
+        }
+      }
+
+      return created;
+    },
+    [adminAccounts, firebaseOnline, isOwner, user],
+  );
+
+  const updateAdminAccount = useCallback(
+    async (
+      inviteId: string,
+      updates: { displayName?: string; role?: AdminRole; active?: boolean },
+    ) => {
+      if (!isOwner) {
+        throw new Error('Apenas o Dono do Clube pode gerir contas de administração.');
+      }
+      const target = adminAccounts.find((a) => a.id === inviteId);
+      if (!target) return;
+
+      const updatedAt = new Date().toISOString();
+      const nextAccount: AdminAccount = {
+        ...target,
+        displayName: updates.displayName?.trim() || target.displayName,
+        role: updates.role || target.role,
+        active: updates.active ?? target.active,
+        updatedAt,
+      };
+
+      if (firebaseOnline) {
+        try {
+          await updateDoc(doc(db, 'adminInvites', inviteId), {
+            displayName: nextAccount.displayName,
+            role: nextAccount.role,
+            active: nextAccount.active,
+            updatedAt,
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `adminInvites/${inviteId}`);
+        }
+      }
+    },
+    [adminAccounts, firebaseOnline, isOwner],
+  );
+
+  const deleteAdminAccount = useCallback(
+    async (inviteId: string) => {
+      if (!isOwner) {
+        throw new Error('Apenas o Dono do Clube pode remover contas de administração.');
+      }
+
+      if (firebaseOnline) {
+        try {
+          await deleteDoc(doc(db, 'adminInvites', inviteId));
+          const linkedActivations = adminActivations.filter((a) => a.inviteId === inviteId);
+          for (const act of linkedActivations) {
+            await deleteDoc(doc(db, 'admins', act.uid)).catch(() => {});
+          }
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `adminInvites/${inviteId}`);
+        }
+      }
+    },
+    [adminActivations, firebaseOnline, isOwner],
+  );
 
   const updateMatch = useCallback(
     async (
@@ -976,6 +1200,8 @@ export function useClubStore() {
     isOwner,
     isAdmin,
     adminRole,
+    adminAccounts,
+    adminActivations,
     firebaseOnline,
     authError,
     clearAuthError,
@@ -993,6 +1219,9 @@ export function useClubStore() {
     resendVerificationEmail,
     refreshAuthUser,
     signOutGoogle,
+    createAdminAccount,
+    updateAdminAccount,
+    deleteAdminAccount,
     updateMatch,
     addMatch,
     deleteMatch,

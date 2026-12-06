@@ -1291,7 +1291,7 @@ export function validateAdminAccountInput(
   ) {
     return {
       valid: false,
-      error: 'Indica um endereço de email Google válido (ex: nome@gmail.com).',
+      error: 'Indica um endereço de email válido (ex: nome@gmail.com).',
     };
   }
 
@@ -1334,8 +1334,8 @@ export interface ResolvedAdminSession {
 export function resolveAdminSessionStatus(
   user: { email?: string | null; emailVerified?: boolean; uid?: string } | null | undefined,
   ownerEmail: string,
-  _invites?: AdminAccount[],
-  _activationDoc?: AdminActivationRecord | null,
+  invites: AdminAccount[],
+  activationDoc?: AdminActivationRecord | null,
 ): ResolvedAdminSession {
   if (!user?.email || !user.emailVerified) {
     return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
@@ -1350,7 +1350,26 @@ export function resolveAdminSessionStatus(
     };
   }
 
-  return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
+  const normalized = normalizeEmail(user.email);
+  const activeInvite =
+    invites.find((inv) => normalizeEmail(inv.email) === normalized && inv.active) || null;
+
+  if (!activeInvite) {
+    return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
+  }
+
+  const isActivated =
+    activationDoc != null &&
+    activationDoc.active &&
+    activationDoc.inviteId === activeInvite.id &&
+    normalizeEmail(activationDoc.email) === normalized;
+
+  return {
+    isOwner: false,
+    isAdmin: isActivated,
+    role: isActivated ? activeInvite.role : null,
+    activeInvite,
+  };
 }
 
 export type EmailAuthMode = 'login' | 'register' | 'reset';

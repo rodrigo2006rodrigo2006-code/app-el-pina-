@@ -12,14 +12,19 @@ import {
   Plus,
   Save,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Trash2,
   Upload,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { ADMIN_EMAIL } from '../firebase';
 import { SOCCA_S2_STANDINGS } from '../data/seedData';
 import {
+  AdminAccount,
+  AdminActivationRecord,
   AdminRole,
   BackofficeTab,
   ClubUserView,
@@ -35,8 +40,10 @@ import {
   ReservationStatus,
 } from '../types';
 import {
+  AdminAccountInput,
   HighlightClipInput,
   MAX_PLAYER_PHOTO_URL_LENGTH,
+  VALID_ADMIN_ROLES,
   VALID_LOCALITIES,
   VALID_PLAYER_POSITIONS,
   ValidatedSquadPlayer,
@@ -47,7 +54,9 @@ import {
   getHighlightActionLabel,
   getMatchStatusLabel,
   isValidPlayerPhotoUrl,
+  normalizeEmail,
   parseSportVideoGameId,
+  validateAdminAccountInput,
   validateHighlightClipInput,
   validateHighlightFeedInput,
   validateNewMatchInput,
@@ -117,6 +126,7 @@ async function compressPlayerPortraitFile(file: File): Promise<string> {
 
 interface BackofficeViewProps {
   user: ClubUserView | null;
+  isOwner: boolean;
   isAdmin: boolean;
   adminRole: AdminRole | null;
   initialTab?: BackofficeTab;
@@ -124,6 +134,8 @@ interface BackofficeViewProps {
   players: Player[];
   highlightsByMatch: Record<string, MatchHighlightFeed>;
   reservations: MerchReservation[];
+  adminAccounts: AdminAccount[];
+  adminActivations: AdminActivationRecord[];
   onUpdateMatch: (
     matchId: string,
     updates: {
@@ -160,6 +172,12 @@ interface BackofficeViewProps {
     reservationId: string,
     status: ReservationStatus,
   ) => Promise<void>;
+  onCreateAdminAccount: (input: AdminAccountInput) => Promise<AdminAccount>;
+  onUpdateAdminAccount: (
+    inviteId: string,
+    updates: { displayName?: string; role?: AdminRole; active?: boolean },
+  ) => Promise<void>;
+  onDeleteAdminAccount: (inviteId: string) => Promise<void>;
   onSwitchToFanApp: () => void;
 }
 
@@ -172,6 +190,7 @@ function toDatetimeLocalValue(iso: string): string {
 
 export function BackofficeView({
   user,
+  isOwner,
   isAdmin,
   adminRole,
   initialTab = 'matches',
@@ -179,6 +198,8 @@ export function BackofficeView({
   players,
   highlightsByMatch,
   reservations,
+  adminAccounts,
+  adminActivations,
   onUpdateMatch,
   onAddMatch,
   onDeleteMatch,
@@ -189,11 +210,19 @@ export function BackofficeView({
   onDeleteHighlightClip,
   onImportSportVideoClips,
   onUpdateReservationStatus,
+  onCreateAdminAccount,
+  onUpdateAdminAccount,
+  onDeleteAdminAccount,
   onSwitchToFanApp,
 }: BackofficeViewProps) {
   const [activeTab, setActiveTab] = useState<BackofficeTab>(initialTab);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [newAdminName, setNewAdminName] = useState('');
+  const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminRole, setNewAdminRole] = useState<AdminRole>('Administrador Geral');
+  const [savingAdmin, setSavingAdmin] = useState(false);
+  const [confirmDeleteAdminId, setConfirmDeleteAdminId] = useState<string | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -654,6 +683,42 @@ export function BackofficeView({
     setFeedbackMsg('Lance removido dos Melhores Momentos.');
   };
 
+  const handleCreateAdminSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearAlerts();
+    const check = validateAdminAccountInput(
+      {
+        displayName: newAdminName,
+        email: newAdminEmail,
+        role: newAdminRole,
+        active: true,
+      },
+      adminAccounts.map((a) => a.email),
+      ADMIN_EMAIL,
+    );
+    if (!check.valid || !check.data) {
+      setErrorMsg(check.error || 'Verifica os dados da conta de administração.');
+      return;
+    }
+
+    setSavingAdmin(true);
+    try {
+      const created = await onCreateAdminAccount(check.data);
+      setNewAdminName('');
+      setNewAdminEmail('');
+      setNewAdminRole('Administrador Geral');
+      setFeedbackMsg(
+        `Conta de administração autorizada para ${created.email}. Assim que iniciar sessão com Google ou com Email verificado, terá acesso ao Backoffice.`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Não foi possível criar a conta de administração.',
+      );
+    } finally {
+      setSavingAdmin(false);
+    }
+  };
+
   if (!isAdmin || !user) {
     return null;
   }
@@ -682,7 +747,7 @@ export function BackofficeView({
               Backoffice do Clube
             </h1>
             <p className="text-sm text-[#A3A6AE]">
-              Sessão exclusiva de {adminRole || 'Dono do Clube'} ativa ({user.email}) — gere resultados, plantel, melhores momentos em vídeo e reservas da loja.
+              Sessão de {adminRole || 'Administração'} ativa ({user.email}) — gere resultados, plantel, melhores momentos em vídeo, loja e contas de administração.
             </p>
           </div>
         </div>
@@ -750,6 +815,12 @@ export function BackofficeView({
             { id: 'squad' as const, label: 'Plantel', icon: Users, count: players.length },
             { id: 'highlights' as const, label: 'Melhores Momentos', icon: Film, count: totalHighlightClips },
             { id: 'shop' as const, label: 'Loja & Reservas', icon: ShoppingBag, count: reservations.length },
+            {
+              id: 'admins' as const,
+              label: 'Contas Admin',
+              icon: ShieldCheck,
+              count: 1 + adminAccounts.filter((a) => a.active).length,
+            },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -2350,6 +2421,258 @@ export function BackofficeView({
           </div>
         )}
 
+        {/* ================= TAB 5: CONTAS DE ADMINISTRAÇÃO ================= */}
+        {activeTab === 'admins' && (
+          <div className="space-y-6">
+            {/* Primary Owner Account Card */}
+            <div className="bg-[#14161B] border border-[#D4AF37]/40 rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
+                  <ShieldCheck className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-lg sm:text-xl font-bold text-[#F4F2EC]">
+                      Conta Principal de Administração
+                    </h2>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                      · Ativa · Acesso Permanente
+                    </span>
+                  </div>
+                  <p className="text-sm font-mono text-[#D4AF37] break-all">{ADMIN_EMAIL}</p>
+                  <p className="text-xs text-[#A3A6AE]">
+                    Dono do Clube — controlo total sobre jogos, plantel, melhores momentos, reservas e autorização de administradores adicionais.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {isOwner ? (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Create Admin Form */}
+                <form
+                  onSubmit={handleCreateAdminSubmit}
+                  className="lg:col-span-5 bg-[#14161B] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4"
+                >
+                  <div className="flex items-center gap-2">
+                    <UserPlus className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
+                    <h3 className="font-display text-xl font-bold text-[#F4F2EC]">
+                      Criar Conta de Administração
+                    </h3>
+                  </div>
+                  <p className="text-xs text-[#A3A6AE] leading-relaxed">
+                    Autoriza outro elemento da direção ou equipa técnica pelo respetivo email. Assim que essa pessoa entrar com Google ou criar conta com esse email verificado, o Backoffice desbloqueia automaticamente.
+                  </p>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="text-[#A3A6AE]">Nome completo</span>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={60}
+                      placeholder="Ex: Rodrigo Coutinho"
+                      value={newAdminName}
+                      onChange={(e) => setNewAdminName(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="text-[#A3A6AE]">Email da conta</span>
+                    <input
+                      type="email"
+                      required
+                      maxLength={120}
+                      placeholder="Ex: direcao@gmail.com"
+                      value={newAdminEmail}
+                      onChange={(e) => setNewAdminEmail(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                    />
+                  </label>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="text-[#A3A6AE]">Cargo no clube</span>
+                    <select
+                      value={newAdminRole}
+                      onChange={(e) => setNewAdminRole(e.target.value as AdminRole)}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm text-[#F4F2EC]"
+                    >
+                      {VALID_ADMIN_ROLES.filter((r) => r !== 'Dono do Clube').map((role) => (
+                        <option key={role} value={role}>
+                          {role}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={savingAdmin}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] disabled:opacity-50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                  >
+                    <UserPlus className="w-4 h-4" aria-hidden="true" />
+                    {savingAdmin ? 'A criar conta...' : 'Autorizar Administrador'}
+                  </button>
+                </form>
+
+                {/* Admin Accounts List */}
+                <div className="lg:col-span-7 bg-[#14161B] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="font-display text-xl font-bold text-[#F4F2EC]">
+                      Contas Autorizadas ({adminAccounts.length})
+                    </h3>
+                    <span className="text-xs text-[#A3A6AE] font-mono tabular-nums">
+                      {adminAccounts.filter((a) => a.active).length} ativas
+                    </span>
+                  </div>
+
+                  {adminAccounts.length === 0 ? (
+                    <div className="rounded-xl bg-[#0B0C0E] border border-white/8 p-5 text-xs text-[#A3A6AE] space-y-1.5">
+                      <p className="font-medium text-[#F4F2EC]">
+                        Ainda não foi adicionada nenhuma conta secundária de administração.
+                      </p>
+                      <p>
+                        Usa o formulário ao lado para autorizar outra conta (com Google ou email verificado) a gerir o Backoffice.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {adminAccounts.map((acc) => {
+                        const isActivated = adminActivations.some(
+                          (act) =>
+                            act.inviteId === acc.id ||
+                            normalizeEmail(act.email) === normalizeEmail(acc.email),
+                        );
+
+                        return (
+                          <div
+                            key={acc.id}
+                            className="rounded-xl bg-[#0B0C0E] border border-white/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="text-sm font-semibold text-[#F4F2EC]">
+                                  {acc.displayName}
+                                </p>
+                                <span
+                                  className={`text-[11px] font-medium ${
+                                    !acc.active
+                                      ? 'text-red-400'
+                                      : isActivated
+                                        ? 'text-emerald-400'
+                                        : 'text-[#D4AF37]'
+                                  }`}
+                                >
+                                  ·{' '}
+                                  {!acc.active
+                                    ? 'Suspensa'
+                                    : isActivated
+                                      ? 'Ativa · Sessão Confirmada'
+                                      : 'Ativa · Aguarda 1.º Acesso'}
+                                </span>
+                              </div>
+                              <p className="text-xs font-mono text-[#A3A6AE] break-all">
+                                {acc.email}
+                              </p>
+                              <p className="text-[11px] text-[#A3A6AE]">
+                                {acc.role}
+                              </p>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <select
+                                aria-label={`Cargo de ${acc.displayName}`}
+                                value={acc.role}
+                                onChange={async (e) => {
+                                  clearAlerts();
+                                  await onUpdateAdminAccount(acc.id, {
+                                    role: e.target.value as AdminRole,
+                                  });
+                                  setFeedbackMsg(`Cargo atualizado para ${acc.displayName}.`);
+                                }}
+                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#14161B] border border-white/15 text-xs text-[#F4F2EC]"
+                              >
+                                {VALID_ADMIN_ROLES.filter((r) => r !== 'Dono do Clube').map(
+                                  (role) => (
+                                    <option key={role} value={role}>
+                                      {role}
+                                    </option>
+                                  ),
+                                )}
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  clearAlerts();
+                                  await onUpdateAdminAccount(acc.id, {
+                                    active: !acc.active,
+                                  });
+                                  setFeedbackMsg(
+                                    acc.active
+                                      ? `Acesso suspenso para ${acc.email}.`
+                                      : `Acesso reativado para ${acc.email}.`,
+                                  );
+                                }}
+                                className={`min-h-[40px] px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors ${
+                                  acc.active
+                                    ? 'border-white/15 bg-[#14161B] text-[#A3A6AE] hover:text-[#F4F2EC]'
+                                    : 'border-[#D4AF37]/50 bg-[#D4AF37]/10 text-[#D4AF37]'
+                                }`}
+                              >
+                                {acc.active ? 'Suspender' : 'Reativar'}
+                              </button>
+
+                              {confirmDeleteAdminId === acc.id ? (
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      clearAlerts();
+                                      await onDeleteAdminAccount(acc.id);
+                                      setConfirmDeleteAdminId(null);
+                                      setFeedbackMsg(
+                                        `Conta de administração removida (${acc.email}).`,
+                                      );
+                                    }}
+                                    className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-red-500/20 border border-red-500/50 text-xs font-semibold text-red-300"
+                                  >
+                                    Confirmar
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAdminId(null)}
+                                    className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-[#14161B] text-xs text-[#A3A6AE]"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteAdminId(acc.id)}
+                                  aria-label={`Remover conta ${acc.email}`}
+                                  className="min-h-[40px] min-w-[40px] rounded-lg bg-[#14161B] border border-white/10 hover:border-red-500/50 text-[#A3A6AE] hover:text-red-400 flex items-center justify-center"
+                                >
+                                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="bg-[#14161B] border border-white/10 rounded-2xl p-6 text-sm text-[#A3A6AE]">
+                Apenas a conta principal do Dono do Clube ({ADMIN_EMAIL}) pode criar, suspender ou remover outras contas de administração.
+              </div>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );
