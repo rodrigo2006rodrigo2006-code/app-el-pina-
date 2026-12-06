@@ -1334,8 +1334,8 @@ export interface ResolvedAdminSession {
 export function resolveAdminSessionStatus(
   user: { email?: string | null; emailVerified?: boolean; uid?: string } | null | undefined,
   ownerEmail: string,
-  invites: AdminAccount[],
-  activationDoc?: AdminActivationRecord | null,
+  _invites?: AdminAccount[],
+  _activationDoc?: AdminActivationRecord | null,
 ): ResolvedAdminSession {
   if (!user?.email || !user.emailVerified) {
     return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
@@ -1350,53 +1350,126 @@ export function resolveAdminSessionStatus(
     };
   }
 
-  const normalized = normalizeEmail(user.email);
-  const activeInvite =
-    invites.find((inv) => normalizeEmail(inv.email) === normalized && inv.active) || null;
-
-  if (!activeInvite) {
-    return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
-  }
-
-  const isActivated =
-    activationDoc != null &&
-    activationDoc.active &&
-    activationDoc.inviteId === activeInvite.id &&
-    normalizeEmail(activationDoc.email) === normalized;
-
-  return {
-    isOwner: false,
-    isAdmin: isActivated,
-    role: isActivated ? activeInvite.role : null,
-    activeInvite,
-  };
+  return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
 }
 
-export const DEMO_PREVIEW_ACCOUNT = {
-  displayName: "Direção El Pina d'Or",
-  email: 'professor@elpinador.pt',
-  code: 'Pina2026!',
-  role: 'Administrador Geral' as AdminRole,
-} as const;
+export type EmailAuthMode = 'login' | 'register' | 'reset';
 
-export function validateDemoPreviewLogin(
-  email: string,
-  code: string,
-): { valid: boolean; error?: string } {
-  const normalizedEmail = normalizeEmail(email);
-  const trimmedCode = code.trim();
+export interface EmailAuthInput {
+  mode: EmailAuthMode;
+  displayName?: string;
+  email: string;
+  password?: string;
+  confirmPassword?: string;
+}
+
+export interface ValidatedEmailAuth {
+  mode: EmailAuthMode;
+  displayName: string;
+  email: string;
+  password: string;
+}
+
+export function validateEmailAuthInput(
+  input: EmailAuthInput,
+): ValidationResult<ValidatedEmailAuth> {
+  const email = normalizeEmail(input.email);
+  const displayName = (input.displayName ?? '').trim();
+  const password = input.password ?? '';
+  const confirmPassword = input.confirmPassword ?? '';
+
+  if (input.mode === 'register') {
+    if (displayName.length < 2 || displayName.length > 60) {
+      return {
+        valid: false,
+        error: 'Indica o teu nome (entre 2 e 60 caracteres).',
+      };
+    }
+  }
+
   if (
-    normalizedEmail !== DEMO_PREVIEW_ACCOUNT.email ||
-    trimmedCode !== DEMO_PREVIEW_ACCOUNT.code
+    email.length < 5 ||
+    email.length > 120 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
   ) {
     return {
       valid: false,
-      error: 'Email ou palavra-passe inválidos.',
+      error: 'Indica um endereço de email válido.',
     };
   }
-  return { valid: true };
+
+  if (input.mode !== 'reset') {
+    if (password.length < 6) {
+      return {
+        valid: false,
+        error: 'A palavra-passe deve ter pelo menos 6 caracteres.',
+      };
+    }
+    if (password.length > 128) {
+      return {
+        valid: false,
+        error: 'A palavra-passe é demasiado longa (máximo 128 caracteres).',
+      };
+    }
+  }
+
+  if (input.mode === 'register' && password !== confirmPassword) {
+    return {
+      valid: false,
+      error: 'As palavras-passe não coincidem.',
+    };
+  }
+
+  return {
+    valid: true,
+    data: {
+      mode: input.mode,
+      displayName,
+      email,
+      password,
+    },
+  };
 }
 
+export function mapFirebaseAuthErrorPt(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = error instanceof Error ? error.message : String(error || '');
 
+  if (code === 'auth/email-already-in-use' || rawMessage.includes('email-already-in-use')) {
+    return 'Já existe uma conta registada com este email. Inicia sessão ou recupera a palavra-passe.';
+  }
+  if (
+    code === 'auth/invalid-credential' ||
+    code === 'auth/wrong-password' ||
+    code === 'auth/user-not-found' ||
+    rawMessage.includes('invalid-credential') ||
+    rawMessage.includes('wrong-password') ||
+    rawMessage.includes('user-not-found')
+  ) {
+    return 'Email ou palavra-passe incorretos.';
+  }
+  if (code === 'auth/weak-password' || rawMessage.includes('weak-password')) {
+    return 'A palavra-passe é demasiado fraca. Usa pelo menos 6 caracteres.';
+  }
+  if (code === 'auth/invalid-email' || rawMessage.includes('invalid-email')) {
+    return 'O endereço de email indicado não é válido.';
+  }
+  if (code === 'auth/operation-not-allowed' || rawMessage.includes('operation-not-allowed')) {
+    return 'O início de sessão por email e palavra-passe ainda não está ativo na Consola Firebase (Authentication → Sign-in method → Email/Password).';
+  }
+  if (code === 'auth/too-many-requests' || rawMessage.includes('too-many-requests')) {
+    return 'Demasiadas tentativas seguidas. Aguarda alguns instantes antes de tentar novamente.';
+  }
+  if (code === 'auth/popup-closed-by-user' || rawMessage.includes('popup-closed-by-user')) {
+    return 'A janela de início de sessão Google foi fechada antes de concluir.';
+  }
+  if (code === 'auth/network-request-failed' || rawMessage.includes('network-request-failed')) {
+    return 'Sem ligação à internet. Verifica a rede e tenta novamente.';
+  }
 
+  return rawMessage || 'Não foi possível concluir a autenticação.';
+}
 

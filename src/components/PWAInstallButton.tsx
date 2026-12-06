@@ -1,16 +1,28 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Download, Share, Smartphone, X } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, Share, Smartphone, X } from 'lucide-react';
+import { CLUB_CREST_URL } from '../data/seedData';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ResilientImage } from './ResilientImage';
 
 interface PWAInstallButtonProps {
-  variant?: 'header' | 'footer';
+  variant?: 'header' | 'footer' | 'banner';
 }
 
+const BANNER_DISMISSED_KEY = 'el_pina_install_banner_dismissed_v1';
+
 export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) {
-  const { isInstallable, isInstalled, isInIframe, install } = usePWAInstall();
+  const { isInstallable, isInstalled, isIOS, isInIframe, isInAppBrowser, install } =
+    usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem(BANNER_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     if (!showGuide) {
@@ -28,12 +40,25 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     return null;
   }
 
+  if (variant === 'banner' && bannerDismissed) {
+    return null;
+  }
+
   const handleClick = async () => {
     if (isInstallable) {
       const accepted = await install();
       if (accepted) return;
     }
     setShowGuide(true);
+  };
+
+  const handleDismissBanner = () => {
+    setBannerDismissed(true);
+    try {
+      window.sessionStorage.setItem(BANNER_DISMISSED_KEY, '1');
+    } catch {
+      // Ignore storage error
+    }
   };
 
   const handleCopyUrl = async () => {
@@ -46,9 +71,9 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
     }
   };
 
-  return (
-    <>
-      {variant === 'header' ? (
+  const renderTrigger = () => {
+    if (variant === 'header') {
+      return (
         <button
           type="button"
           onClick={handleClick}
@@ -58,16 +83,76 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
           <span className="hidden sm:inline">Instalar App</span>
           <span className="sm:hidden">Instalar</span>
         </button>
-      ) : (
-        <button
-          type="button"
-          onClick={handleClick}
-          className="text-[#D4AF37] hover:text-[#E5C158] transition-colors inline-flex items-center gap-1.5 font-medium"
+      );
+    }
+
+    if (variant === 'banner') {
+      return (
+        <div
+          role="region"
+          aria-label="Instalar aplicação no telemóvel"
+          className="bg-[#14161B] border border-[#D4AF37]/45 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
-          <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-          Instalar no Telemóvel
-        </button>
-      )}
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="w-11 h-11 rounded-xl bg-white p-1 border border-[#D4AF37]/75 flex items-center justify-center overflow-hidden shrink-0">
+              <ResilientImage
+                src={CLUB_CREST_URL}
+                alt="Emblema El Pina d'Or FC"
+                className="w-full h-full object-contain"
+                fallbackLabel="EP"
+              />
+            </span>
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-display text-lg font-bold text-[#F4F2EC] leading-tight">
+                Instala a App do El Pina d&apos;Or FC
+              </p>
+              <p className="text-xs text-[#A3A6AE] leading-snug">
+                {isInAppBrowser
+                  ? 'Estás num browser interno (ex: WhatsApp/Instagram). Abre no Chrome ou Safari para instalar no ecrã principal.'
+                  : isIOS
+                    ? 'Adiciona ao ecrã principal do iPhone em 2 toques (Partilhar → Adicionar ao ecrã principal).'
+                    : 'Guarda a app no ecrã principal para ver jogos, plantel e cânticos em 1 toque.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleClick}
+              className="flex-1 sm:flex-none min-h-[42px] px-4 py-2 rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+            >
+              <Download className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {isInstallable ? 'Instalar Agora' : 'Instalar no Telemóvel'}
+            </button>
+            <button
+              type="button"
+              onClick={handleDismissBanner}
+              aria-label="Dispensar aviso de instalação"
+              className="min-w-[42px] min-h-[42px] flex items-center justify-center rounded-lg border border-white/10 text-[#A3A6AE] hover:text-[#F4F2EC] hover:border-white/25 transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        className="text-[#D4AF37] hover:text-[#E5C158] transition-colors inline-flex items-center gap-1.5 font-medium"
+      >
+        <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+        Instalar no Telemóvel
+      </button>
+    );
+  };
+
+  return (
+    <>
+      {renderTrigger()}
 
       {showGuide &&
         typeof document !== 'undefined' &&
@@ -105,13 +190,18 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                 </button>
               </div>
 
-              {isInIframe && (
+              {(isInIframe || isInAppBrowser) && (
                 <div className="rounded-xl border border-[#D4AF37]/45 bg-[#0B0C0E] p-3.5 space-y-2 text-xs text-[#F4F2EC] leading-relaxed">
-                  <p className="font-semibold text-[#D4AF37]">
-                    Importante: estás a ver a app dentro da pré-visualização
+                  <p className="font-semibold text-[#D4AF37] inline-flex items-center gap-1.5">
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    {isInAppBrowser
+                      ? 'Abre fora do WhatsApp / Instagram'
+                      : 'Importante: estás dentro da pré-visualização'}
                   </p>
                   <p className="text-[#A3A6AE]">
-                    Os telemóveis não deixam instalar apps diretamente dentro do editor. Copia o link partilhado da app e abre-o diretamente no <strong className="text-[#F4F2EC]">Chrome</strong> (Android) ou <strong className="text-[#F4F2EC]">Safari</strong> (iPhone).
+                    {isInAppBrowser
+                      ? 'Apps como o WhatsApp e Instagram não permitem instalar apps no browser interno. Toca nos 3 pontinhos (⋮ / •••) e escolhe "Abrir no Chrome" ou "Abrir no Safari".'
+                      : 'Os telemóveis não deixam instalar apps dentro do editor. Copia o link público da app e abre-o diretamente no Chrome (Android) ou Safari (iPhone).'}
                   </p>
                   <button
                     type="button"
@@ -140,10 +230,10 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                     Android (Google Chrome)
                   </p>
                   <p>
-                    1. Abre o <strong className="text-[#F4F2EC]">link partilhado</strong> da app no <strong className="text-[#F4F2EC]">Chrome</strong> (fora da pré-visualização).
+                    1. Abre o link da app diretamente no <strong className="text-[#F4F2EC]">Google Chrome</strong>.
                   </p>
                   <p>
-                    2. Toca no botão <strong className="text-[#F4F2EC]">Instalar</strong> ou nos <strong className="text-[#F4F2EC]">3 pontinhos (⋮)</strong> em cima à direita.
+                    2. Toca nos <strong className="text-[#F4F2EC]">3 pontinhos (⋮)</strong> no canto superior direito.
                   </p>
                   <p>
                     3. Escolhe <strong className="text-[#F4F2EC]">Instalar aplicação</strong> ou{' '}
@@ -157,7 +247,7 @@ export function PWAInstallButton({ variant = 'header' }: PWAInstallButtonProps) 
                     iPhone / iPad (Safari)
                   </p>
                   <p>
-                    1. Abre o <strong className="text-[#F4F2EC]">link partilhado</strong> da app no <strong className="text-[#F4F2EC]">Safari</strong>.
+                    1. Abre o link da app diretamente no <strong className="text-[#F4F2EC]">Safari</strong>.
                   </p>
                   <p>
                     2. Toca no ícone <strong className="text-[#F4F2EC]">Partilhar</strong> na barra inferior.

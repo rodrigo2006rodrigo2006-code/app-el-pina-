@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react';
 
-interface BeforeInstallPromptEvent extends Event {
+export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
 
 export function usePWAInstall() {
-  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(() =>
+    typeof window !== 'undefined' ? window.__elPinaDeferredInstallPrompt ?? null : null,
+  );
   const [isInstalled, setIsInstalled] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [isInIframe, setIsInIframe] = useState(false);
+  const [isInAppBrowser, setIsInAppBrowser] = useState(false);
 
   useEffect(() => {
     const isStandalone =
@@ -23,17 +26,29 @@ export function usePWAInstall() {
       setIsInIframe(true);
     }
 
-    const userAgent = window.navigator.userAgent.toLowerCase();
-    const isIOSDevice = /iphone|ipad|ipod/.test(userAgent);
-    setIsIOS(isIOSDevice);
+    const ua = window.navigator.userAgent || '';
+    const uaLower = ua.toLowerCase();
+    setIsIOS(/iphone|ipad|ipod/.test(uaLower));
+    setIsInAppBrowser(
+      /fban|fbav|instagram|whatsapp|micromessenger|line\/|snapchat|tiktok|bytedancewebview/i.test(
+        ua,
+      ),
+    );
+
+    if (window.__elPinaDeferredInstallPrompt) {
+      setDeferredPrompt(window.__elPinaDeferredInstallPrompt);
+    }
 
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
+      const promptEvent = e as BeforeInstallPromptEvent;
+      window.__elPinaDeferredInstallPrompt = promptEvent;
+      setDeferredPrompt(promptEvent);
     };
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
+      window.__elPinaDeferredInstallPrompt = null;
       setDeferredPrompt(null);
     };
 
@@ -47,11 +62,13 @@ export function usePWAInstall() {
   }, []);
 
   const install = async () => {
-    if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
+    const activePrompt = deferredPrompt || window.__elPinaDeferredInstallPrompt;
+    if (!activePrompt) return false;
+    await activePrompt.prompt();
+    const { outcome } = await activePrompt.userChoice;
     if (outcome === 'accepted') {
       setIsInstalled(true);
+      window.__elPinaDeferredInstallPrompt = null;
       setDeferredPrompt(null);
       return true;
     }
@@ -63,6 +80,7 @@ export function usePWAInstall() {
     isInstalled,
     isIOS,
     isInIframe,
+    isInAppBrowser,
     install,
   };
 }

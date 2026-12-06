@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEMO_PREVIEW_ACCOUNT,
   MAX_PLAYER_PHOTO_URL_LENGTH,
   buildPlayerPerformanceChartData,
   calculateClubRecord,
@@ -25,6 +24,7 @@ import {
   getTeamInitials,
   isClubOwner,
   isClubTeamName,
+  mapFirebaseAuthErrorPt,
   mergeHighlightsWithRemote,
   mergeMatchesWithRemote,
   mergePlayersWithRemote,
@@ -35,7 +35,7 @@ import {
   slugifyPlayerId,
   stepGalleryIndex,
   validateAdminAccountInput,
-  validateDemoPreviewLogin,
+  validateEmailAuthInput,
   validateHighlightClipInput,
   validateHighlightFeedInput,
   validateMatchScoreUpdate,
@@ -999,56 +999,127 @@ test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, inv
   assert.equal(ownerSession.isAdmin, true);
   assert.equal(ownerSession.role, 'Dono do Clube');
 
-  // Invited admin with matching activation resolves as admin
-  const invitedSession = resolveAdminSessionStatus(
+  // Even previously-invited or activated secondary accounts MUST NOT receive Backoffice access
+  const secondarySession = resolveAdminSessionStatus(
     { email: 'TREINADOR@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
     ownerEmail,
     invites,
     activation,
   );
-  assert.equal(invitedSession.isOwner, false);
-  assert.equal(invitedSession.isAdmin, true);
-  assert.equal(invitedSession.role, 'Treinador Principal');
+  assert.equal(secondarySession.isOwner, false);
+  assert.equal(secondarySession.isAdmin, false);
+  assert.equal(secondarySession.role, null);
 
-  // Suspended invite immediately revokes admin access even if activation doc exists
-  const suspendedSession = resolveAdminSessionStatus(
-    { email: 'treinador@gmail.com', emailVerified: true, uid: 'uid_coach_1' },
-    ownerEmail,
-    [{ ...invites[0], active: false }],
-    activation,
-  );
-  assert.equal(suspendedSession.isAdmin, false);
-  assert.equal(suspendedSession.role, null);
-
-  // Unverified email never gets admin
-  const unverifiedSession = resolveAdminSessionStatus(
-    { email: 'treinador@gmail.com', emailVerified: false, uid: 'uid_coach_1' },
+  // Unverified email never gets admin (even if email matches owner)
+  const unverifiedOwnerSession = resolveAdminSessionStatus(
+    { email: ownerEmail, emailVerified: false, uid: 'uid_spoof' },
     ownerEmail,
     invites,
     activation,
   );
-  assert.equal(unverifiedSession.isAdmin, false);
+  assert.equal(unverifiedOwnerSession.isAdmin, false);
+  assert.equal(unverifiedOwnerSession.isOwner, false);
 });
 
-test('validateDemoPreviewLogin validates fake professor evaluation credentials', () => {
+test('resolveAdminSessionStatus denies Backoffice access to anonymous users, fans, and non-owner accounts', () => {
+  const ownerEmail = 'rodrigo2006rodrigo2006@gmail.com';
+  const invites = [
+    {
+      id: 'inv_1',
+      displayName: 'Direção',
+      email: 'direcao@gmail.com',
+      role: 'Administrador Geral' as const,
+      active: true,
+      invitedByEmail: ownerEmail,
+      createdAt: '2026-07-01T10:00:00Z',
+      updatedAt: '2026-07-01T10:00:00Z',
+    },
+  ];
+
+  assert.equal(resolveAdminSessionStatus(null, ownerEmail, invites, null).isAdmin, false);
   assert.equal(
-    validateDemoPreviewLogin(DEMO_PREVIEW_ACCOUNT.email, DEMO_PREVIEW_ACCOUNT.code).valid,
-    true,
-  );
-  assert.equal(
-    validateDemoPreviewLogin('  PROFESSOR@ELPINADOR.PT ', ` ${DEMO_PREVIEW_ACCOUNT.code} `).valid,
-    true,
-  );
-  assert.equal(
-    validateDemoPreviewLogin(DEMO_PREVIEW_ACCOUNT.email, 'errada').valid,
+    resolveAdminSessionStatus(
+      { email: 'adepto@gmail.com', emailVerified: true, uid: 'uid_fan' },
+      ownerEmail,
+      invites,
+      null,
+    ).isAdmin,
     false,
   );
   assert.equal(
-    validateDemoPreviewLogin('outro@gmail.com', DEMO_PREVIEW_ACCOUNT.code).valid,
+    resolveAdminSessionStatus(
+      { email: 'direcao@gmail.com', emailVerified: true, uid: 'uid_other' },
+      ownerEmail,
+      invites,
+      null,
+    ).isAdmin,
     false,
   );
 });
 
+test('validateEmailAuthInput and mapFirebaseAuthErrorPt validate sign-in, registration, and password reset', () => {
+  const okRegister = validateEmailAuthInput({
+    mode: 'register',
+    displayName: '  Tiago Ferreira  ',
+    email: '  TIAGO@exemplo.pt ',
+    password: 'Segredo2026',
+    confirmPassword: 'Segredo2026',
+  });
+  assert.equal(okRegister.valid, true);
+  assert.equal(okRegister.data?.displayName, 'Tiago Ferreira');
+  assert.equal(okRegister.data?.email, 'tiago@exemplo.pt');
 
+  const shortName = validateEmailAuthInput({
+    mode: 'register',
+    displayName: 'A',
+    email: 'tiago@exemplo.pt',
+    password: 'Segredo2026',
+    confirmPassword: 'Segredo2026',
+  });
+  assert.equal(shortName.valid, false);
 
+  const mismatch = validateEmailAuthInput({
+    mode: 'register',
+    displayName: 'Tiago Ferreira',
+    email: 'tiago@exemplo.pt',
+    password: 'Segredo2026',
+    confirmPassword: 'OutraPassword',
+  });
+  assert.equal(mismatch.valid, false);
 
+  const shortPass = validateEmailAuthInput({
+    mode: 'login',
+    email: 'tiago@exemplo.pt',
+    password: '123',
+  });
+  assert.equal(shortPass.valid, false);
+
+  const okLogin = validateEmailAuthInput({
+    mode: 'login',
+    email: 'tiago@exemplo.pt',
+    password: 'Segredo2026',
+  });
+  assert.equal(okLogin.valid, true);
+
+  const okReset = validateEmailAuthInput({
+    mode: 'reset',
+    email: 'tiago@exemplo.pt',
+  });
+  assert.equal(okReset.valid, true);
+
+  const badReset = validateEmailAuthInput({
+    mode: 'reset',
+    email: 'invalido',
+  });
+  assert.equal(badReset.valid, false);
+
+  assert.ok(
+    mapFirebaseAuthErrorPt({ code: 'auth/email-already-in-use' }).includes('Já existe'),
+  );
+  assert.ok(
+    mapFirebaseAuthErrorPt({ code: 'auth/invalid-credential' }).includes('incorretos'),
+  );
+  assert.ok(
+    mapFirebaseAuthErrorPt({ code: 'auth/operation-not-allowed' }).includes('Email/Password'),
+  );
+});

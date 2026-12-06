@@ -74,14 +74,17 @@ function ClubFanApp() {
       <AccountModal
         open={accountModalOpen}
         user={store.user}
-        isOwner={store.isOwner}
         isAdmin={store.isAdmin}
-        isDemoMode={store.isDemoMode}
         adminRole={store.adminRole}
         authError={store.authError}
+        onClearAuthError={store.clearAuthError}
         onClose={() => setAccountModalOpen(false)}
         onSignInGoogle={store.signInGoogle}
-        onSignInDemo={store.signInDemoProfessor}
+        onSignInWithEmail={store.signInWithEmail}
+        onRegisterWithEmail={store.registerWithEmail}
+        onSendResetPasswordEmail={store.sendResetPasswordEmail}
+        onResendVerification={store.resendVerificationEmail}
+        onRefreshAuthUser={store.refreshAuthUser}
         onSignOut={store.signOutGoogle}
         onOpenBackoffice={(tab = 'matches') => {
           if (!store.isAdmin) return;
@@ -98,7 +101,7 @@ function ClubFanApp() {
         onClose={() => setLegalModalSection(null)}
       />
 
-      {store.authError && (
+      {store.authError && !accountModalOpen && (
         <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3 w-full">
           <p role="alert" className="text-xs text-red-400">
             {store.authError}
@@ -110,17 +113,13 @@ function ClubFanApp() {
         {mode === 'backoffice' && store.isAdmin ? (
           <BackofficeView
             user={store.user}
-            isOwner={store.isOwner}
             isAdmin={store.isAdmin}
-            isDemoMode={store.isDemoMode}
             adminRole={store.adminRole}
             initialTab={backofficeTab}
             matches={store.matches}
             players={store.players}
             highlightsByMatch={store.highlightsByMatch}
             reservations={store.reservations}
-            adminAccounts={store.adminAccounts}
-            adminActivations={store.adminActivations}
             onUpdateMatch={store.updateMatch}
             onAddMatch={store.addMatch}
             onDeleteMatch={store.deleteMatch}
@@ -131,9 +130,6 @@ function ClubFanApp() {
             onDeleteHighlightClip={store.deleteHighlightClip}
             onImportSportVideoClips={store.importSportVideoClips}
             onUpdateReservationStatus={store.updateReservationStatus}
-            onCreateAdminAccount={store.createAdminAccount}
-            onUpdateAdminAccount={store.updateAdminAccount}
-            onDeleteAdminAccount={store.deleteAdminAccount}
             onSwitchToFanApp={() => {
               setMode('fan');
               setFanTab('matches');

@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   GoogleAuthProvider,
   User,
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  updateProfile,
 } from 'firebase/auth';
 import {
   collection,
@@ -33,9 +38,6 @@ import {
   SQUAD_PLAYERS,
 } from '../data/seedData';
 import {
-  AdminAccount,
-  AdminActivationRecord,
-  AdminRole,
   ClubUserView,
   HighlightAction,
   HighlightClip,
@@ -51,12 +53,11 @@ import {
   ReservationStatus,
 } from '../types';
 import {
-  AdminAccountInput,
-  DEMO_PREVIEW_ACCOUNT,
   HighlightClipInput,
   VALID_PLAYER_POSITIONS,
   ValidatedSquadPlayer,
   isClubOwner,
+  mapFirebaseAuthErrorPt,
   mergeHighlightsWithRemote,
   mergeMatchesWithRemote,
   mergePlayersWithRemote,
@@ -64,8 +65,6 @@ import {
   parseSportVideoGameId,
   resolveAdminSessionStatus,
   slugifyPlayerId,
-  validateAdminAccountInput,
-  validateDemoPreviewLogin,
   validateHighlightClipInput,
   validateHighlightFeedInput,
 } from '../utils/clubLogic';
@@ -80,8 +79,8 @@ const STORAGE_KEYS = {
   userVotes: 'el_pina_mvp_votes_v2',
   reservations: 'el_pina_reservations_v1',
   applaudedPhotos: 'el_pina_applauded_photos_v1',
-  adminInvites: 'el_pina_admin_invites_v1',
-  demoSession: 'el_pina_demo_professor_v1',
+  legacyDemoSession: 'el_pina_demo_professor_v1',
+  legacyAdminInvites: 'el_pina_admin_invites_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -152,66 +151,41 @@ export function useClubStore() {
     readStorage<Record<string, boolean>>(STORAGE_KEYS.applaudedPhotos, {}),
   );
 
-  const [localAdminInvites, setLocalAdminInvites] = useState<AdminAccount[]>(() =>
-    readStorage<AdminAccount[]>(STORAGE_KEYS.adminInvites, []),
-  );
-  const [remoteAdminInvites, setRemoteAdminInvites] = useState<AdminAccount[]>([]);
-  const [selfActivationDoc, setSelfActivationDoc] = useState<AdminActivationRecord | null>(null);
-  const [adminActivations, setAdminActivations] = useState<AdminActivationRecord[]>([]);
-  const [demoSession, setDemoSession] = useState<boolean>(() =>
-    readStorage<boolean>(STORAGE_KEYS.demoSession, false),
-  );
-
-  const isOwner = isClubOwner(user, ADMIN_EMAIL);
-
-  const adminAccounts = useMemo(() => {
-    const byId = new Map<string, AdminAccount>();
-    for (const inv of localAdminInvites) byId.set(inv.id, inv);
-    for (const inv of remoteAdminInvites) byId.set(inv.id, inv);
-    return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [localAdminInvites, remoteAdminInvites]);
+  const [authVersion, setAuthVersion] = useState(0);
 
   const adminSession = useMemo(
-    () => resolveAdminSessionStatus(user, ADMIN_EMAIL, adminAccounts, selfActivationDoc),
-    [adminAccounts, selfActivationDoc, user],
+    () => resolveAdminSessionStatus(user, ADMIN_EMAIL),
+    [user, authVersion],
   );
 
+  const isOwner = adminSession.isOwner;
   const isLiveFirebaseAdmin = adminSession.isAdmin;
-  const isDemoMode = !user && demoSession;
-  const isAdmin = isLiveFirebaseAdmin || isDemoMode;
-  const adminRole = isLiveFirebaseAdmin
-    ? adminSession.role
-    : isDemoMode
-      ? DEMO_PREVIEW_ACCOUNT.role
-      : null;
+  const isAdmin = isLiveFirebaseAdmin;
+  const adminRole = isLiveFirebaseAdmin ? adminSession.role : null;
 
   const activeUser: ClubUserView | null = useMemo(() => {
     if (user) {
       return {
         displayName: user.displayName,
         email: user.email,
-        isDemo: false,
-      };
-    }
-    if (isDemoMode) {
-      return {
-        displayName: DEMO_PREVIEW_ACCOUNT.displayName,
-        email: DEMO_PREVIEW_ACCOUNT.email,
-        isDemo: true,
+        emailVerified: user.emailVerified,
       };
     }
     return null;
-  }, [isDemoMode, user]);
+  }, [user, authVersion]);
 
   useEffect(() => {
+    try {
+      window.localStorage.removeItem(STORAGE_KEYS.legacyDemoSession);
+      window.localStorage.removeItem(STORAGE_KEYS.legacyAdminInvites);
+    } catch {
+      // Ignore storage errors
+    }
     void testConnection().then((ok) => setFirebaseOnline(ok));
     const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
-      if (currentUser) {
-        setDemoSession(false);
-        writeStorage(STORAGE_KEYS.demoSession, false);
-      }
       setAuthReady(true);
+      setAuthVersion((v) => v + 1);
     });
     return () => unsubAuth();
   }, []);
@@ -308,114 +282,6 @@ export function useClubStore() {
     };
   }, []);
 
-  // Listen to adminInvites & /admins activation docs for verified users
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !user.email) {
-      setRemoteAdminInvites([]);
-      setSelfActivationDoc(null);
-      setAdminActivations([]);
-      return;
-    }
-
-    const invitesPath = 'adminInvites';
-    const userEmailLower = normalizeEmail(user.email);
-    const inviteQuery = isOwner
-      ? collection(db, invitesPath)
-      : query(collection(db, invitesPath), where('email', '==', userEmailLower));
-
-    const unsubInvites = onSnapshot(
-      inviteQuery,
-      (snapshot) => {
-        const docs: AdminAccount[] = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<AdminAccount, 'id'>),
-        }));
-        setRemoteAdminInvites(docs);
-      },
-      (error) => {
-        if (error.message.includes('offline')) {
-          setFirebaseOnline(false);
-        } else if (!error.message.includes('PERMISSION_DENIED')) {
-          handleFirestoreError(error, OperationType.LIST, invitesPath);
-        }
-      },
-    );
-
-    const selfAdminRef = doc(db, 'admins', user.uid);
-    const unsubSelfAdmin = onSnapshot(
-      selfAdminRef,
-      (snap) => {
-        if (snap.exists()) {
-          setSelfActivationDoc(snap.data() as AdminActivationRecord);
-        } else {
-          setSelfActivationDoc(null);
-        }
-      },
-      (error) => {
-        if (error.message.includes('offline')) {
-          setFirebaseOnline(false);
-        } else if (!error.message.includes('PERMISSION_DENIED')) {
-          handleFirestoreError(error, OperationType.GET, `admins/${user.uid}`);
-        }
-      },
-    );
-
-    let unsubAllAdmins = () => {};
-    if (isOwner) {
-      unsubAllAdmins = onSnapshot(
-        collection(db, 'admins'),
-        (snapshot) => {
-          setAdminActivations(snapshot.docs.map((d) => d.data() as AdminActivationRecord));
-        },
-        () => {
-          // Ignore non-critical listener issues
-        },
-      );
-    } else {
-      setAdminActivations([]);
-    }
-
-    return () => {
-      unsubInvites();
-      unsubSelfAdmin();
-      unsubAllAdmins();
-    };
-  }, [authReady, isOwner, user]);
-
-  // Auto-activate /admins/{uid} when an invited verified user signs in
-  useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !user.email || isOwner || !firebaseOnline) {
-      return;
-    }
-    const matchingInvite = remoteAdminInvites.find(
-      (inv) => normalizeEmail(inv.email) === normalizeEmail(user.email || '') && inv.active,
-    );
-    if (!matchingInvite) return;
-
-    const alreadyLinked =
-      selfActivationDoc != null &&
-      selfActivationDoc.active &&
-      selfActivationDoc.inviteId === matchingInvite.id &&
-      selfActivationDoc.role === matchingInvite.role;
-
-    if (alreadyLinked) return;
-
-    const nowIso = new Date().toISOString();
-    const activationPayload: AdminActivationRecord = {
-      uid: user.uid,
-      email: normalizeEmail(user.email),
-      displayName: matchingInvite.displayName,
-      role: matchingInvite.role,
-      inviteId: matchingInvite.id,
-      active: true,
-      createdAt: selfActivationDoc?.createdAt || nowIso,
-      updatedAt: nowIso,
-    };
-
-    void setDoc(doc(db, 'admins', user.uid), activationPayload).catch(() => {
-      // Handled gracefully if rules/connection disallow
-    });
-  }, [authReady, firebaseOnline, isOwner, remoteAdminInvites, selfActivationDoc, user]);
 
   // Listen to merch reservations (full collection for owner/admin, owner-scoped query for fans)
   useEffect(() => {
@@ -485,7 +351,11 @@ export function useClubStore() {
     return Array.from(byId.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [localReservations, remoteReservations]);
 
-  const signInGoogle = useCallback(async (forceSelectAccount = false) => {
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const signInGoogle = useCallback(async (forceSelectAccount = false): Promise<boolean> => {
     setAuthError(null);
     try {
       const provider = forceSelectAccount ? new GoogleAuthProvider() : googleProvider;
@@ -493,155 +363,96 @@ export function useClubStore() {
         provider.setCustomParameters({ prompt: 'select_account' });
       }
       await signInWithPopup(auth, provider);
-      setDemoSession(false);
-      writeStorage(STORAGE_KEYS.demoSession, false);
+      return true;
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Falha na autenticação Google.';
-      setAuthError(message);
+      setAuthError(mapFirebaseAuthErrorPt(err));
+      return false;
     }
   }, []);
 
-  const signInDemoProfessor = useCallback(
-    (email: string, code: string): { valid: boolean; error?: string } => {
+  const signInWithEmail = useCallback(async (email: string, password: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseAuthErrorPt(err));
+      return false;
+    }
+  }, []);
+
+  const registerWithEmail = useCallback(
+    async (
+      displayName: string,
+      email: string,
+      password: string,
+    ): Promise<{ ok: boolean; verificationSent?: boolean }> => {
       setAuthError(null);
-      const check = validateDemoPreviewLogin(email, code);
-      if (!check.valid) {
-        return check;
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, normalizeEmail(email), password);
+        await updateProfile(cred.user, { displayName: displayName.trim() });
+        setUser(cred.user);
+        setAuthVersion((v) => v + 1);
+        let verificationSent = false;
+        try {
+          await sendEmailVerification(cred.user);
+          verificationSent = true;
+        } catch {
+          // Verification email optional if rate-limited
+        }
+        return { ok: true, verificationSent };
+      } catch (err) {
+        setAuthError(mapFirebaseAuthErrorPt(err));
+        return { ok: false };
       }
-      setDemoSession(true);
-      writeStorage(STORAGE_KEYS.demoSession, true);
-      return { valid: true };
     },
     [],
   );
 
+  const sendResetPasswordEmail = useCallback(async (email: string): Promise<boolean> => {
+    setAuthError(null);
+    try {
+      await sendPasswordResetEmail(auth, normalizeEmail(email));
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseAuthErrorPt(err));
+      return false;
+    }
+  }, []);
+
+  const resendVerificationEmail = useCallback(async (): Promise<boolean> => {
+    setAuthError(null);
+    if (!auth.currentUser) return false;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      return true;
+    } catch (err) {
+      setAuthError(mapFirebaseAuthErrorPt(err));
+      return false;
+    }
+  }, []);
+
+  const refreshAuthUser = useCallback(async (): Promise<boolean> => {
+    setAuthError(null);
+    if (!auth.currentUser) return false;
+    try {
+      await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
+      setUser(auth.currentUser);
+      setAuthVersion((v) => v + 1);
+      return auth.currentUser.emailVerified;
+    } catch (err) {
+      setAuthError(mapFirebaseAuthErrorPt(err));
+      return false;
+    }
+  }, []);
+
   const signOutGoogle = useCallback(async () => {
     setAuthError(null);
-    setDemoSession(false);
-    writeStorage(STORAGE_KEYS.demoSession, false);
     if (user) {
       await signOut(auth);
     }
   }, [user]);
-
-  const createAdminAccount = useCallback(
-    async (input: AdminAccountInput): Promise<AdminAccount> => {
-      if (!isOwner && !isDemoMode) {
-        throw new Error('Apenas o Dono do Clube pode criar contas de administração.');
-      }
-      const actorEmail = user?.email || DEMO_PREVIEW_ACCOUNT.email;
-      const check = validateAdminAccountInput(
-        input,
-        adminAccounts.map((a) => a.email),
-        ADMIN_EMAIL,
-      );
-      if (!check.valid || !check.data) {
-        throw new Error(check.error || 'Dados inválidos.');
-      }
-
-      const id = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-      const nowIso = new Date().toISOString();
-      const payload = {
-        displayName: check.data.displayName,
-        email: check.data.email,
-        role: check.data.role,
-        active: check.data.active,
-        invitedByEmail: normalizeEmail(actorEmail),
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      const created: AdminAccount = { id, ...payload };
-
-      setLocalAdminInvites((prev) => {
-        const next = [created, ...prev];
-        writeStorage(STORAGE_KEYS.adminInvites, next);
-        return next;
-      });
-
-      if (isOwner && firebaseOnline) {
-        try {
-          await setDoc(doc(db, 'adminInvites', id), payload);
-        } catch (error) {
-          handleFirestoreError(error, OperationType.CREATE, `adminInvites/${id}`);
-        }
-      }
-
-      return created;
-    },
-    [adminAccounts, firebaseOnline, isDemoMode, isOwner, user],
-  );
-
-  const updateAdminAccount = useCallback(
-    async (
-      inviteId: string,
-      updates: { displayName?: string; role?: AdminRole; active?: boolean },
-    ) => {
-      if (!isOwner && !isDemoMode) {
-        throw new Error('Apenas o Dono do Clube pode gerir contas de administração.');
-      }
-      const target = adminAccounts.find((a) => a.id === inviteId);
-      if (!target) return;
-
-      const updatedAt = new Date().toISOString();
-      const nextAccount: AdminAccount = {
-        ...target,
-        displayName: updates.displayName?.trim() || target.displayName,
-        role: updates.role || target.role,
-        active: updates.active ?? target.active,
-        updatedAt,
-      };
-
-      setLocalAdminInvites((prev) => {
-        const has = prev.some((a) => a.id === inviteId);
-        const next = has
-          ? prev.map((a) => (a.id === inviteId ? nextAccount : a))
-          : [nextAccount, ...prev];
-        writeStorage(STORAGE_KEYS.adminInvites, next);
-        return next;
-      });
-
-      if (isOwner && firebaseOnline) {
-        try {
-          await updateDoc(doc(db, 'adminInvites', inviteId), {
-            displayName: nextAccount.displayName,
-            role: nextAccount.role,
-            active: nextAccount.active,
-            updatedAt,
-          });
-        } catch (error) {
-          handleFirestoreError(error, OperationType.UPDATE, `adminInvites/${inviteId}`);
-        }
-      }
-    },
-    [adminAccounts, firebaseOnline, isDemoMode, isOwner],
-  );
-
-  const deleteAdminAccount = useCallback(
-    async (inviteId: string) => {
-      if (!isOwner && !isDemoMode) {
-        throw new Error('Apenas o Dono do Clube pode remover contas de administração.');
-      }
-
-      setLocalAdminInvites((prev) => {
-        const next = prev.filter((a) => a.id !== inviteId);
-        writeStorage(STORAGE_KEYS.adminInvites, next);
-        return next;
-      });
-
-      if (isOwner && firebaseOnline) {
-        try {
-          await deleteDoc(doc(db, 'adminInvites', inviteId));
-          const linkedActivations = adminActivations.filter((a) => a.inviteId === inviteId);
-          for (const act of linkedActivations) {
-            await deleteDoc(doc(db, 'admins', act.uid)).catch(() => {});
-          }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.DELETE, `adminInvites/${inviteId}`);
-        }
-      }
-    },
-    [adminActivations, firebaseOnline, isDemoMode, isOwner],
-  );
 
   const updateMatch = useCallback(
     async (
@@ -660,6 +471,9 @@ export function useClubStore() {
         locality?: Locality;
       },
     ) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para editar jogos.');
+      }
       const targetMatch = matches.find((m) => m.id === matchId);
       if (!targetMatch) return;
 
@@ -703,6 +517,9 @@ export function useClubStore() {
 
   const addMatch = useCallback(
     async (newMatch: Omit<MatchItem, 'id' | 'updatedAt'>): Promise<MatchItem> => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para criar jogos.');
+      }
       const id = `m_${Date.now()}`;
       const updatedAt = new Date().toISOString();
       const created: MatchItem = { id, ...newMatch, updatedAt };
@@ -728,6 +545,9 @@ export function useClubStore() {
 
   const deleteMatch = useCallback(
     async (matchId: string) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para eliminar jogos.');
+      }
       setLocalMatches((prev) => {
         const next = { ...prev };
         delete next[matchId];
@@ -756,6 +576,9 @@ export function useClubStore() {
     async (
       playerInput: ValidatedSquadPlayer & { id?: string },
     ): Promise<Player> => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para editar o plantel.');
+      }
       let playerId = playerInput.id?.trim();
       if (!playerId) {
         const baseSlug = slugifyPlayerId(playerInput.name, playerInput.number);
@@ -804,6 +627,9 @@ export function useClubStore() {
 
   const removePlayer = useCallback(
     async (playerId: string) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para remover atletas.');
+      }
       const target = players.find((p) => p.id === playerId);
       const updatedAt = new Date().toISOString();
       const deactivatedPayload = {
@@ -842,6 +668,9 @@ export function useClubStore() {
 
   const saveHighlightFeed = useCallback(
     async (input: { matchId: string; sportVideoUrl: string; posterUrl?: string }) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para atualizar vídeos.');
+      }
       const check = validateHighlightFeedInput(input);
       if (!check.valid || !check.data) {
         throw new Error(check.error || 'Dados inválidos.');
@@ -880,6 +709,9 @@ export function useClubStore() {
 
   const addHighlightClip = useCallback(
     async (input: HighlightClipInput): Promise<HighlightClip> => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para publicar lances.');
+      }
       const check = validateHighlightClipInput(input);
       if (!check.valid || !check.data) {
         throw new Error(check.error || 'Lance inválido.');
@@ -927,6 +759,9 @@ export function useClubStore() {
 
   const deleteHighlightClip = useCallback(
     async (clipId: string) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para remover lances.');
+      }
       setLocalClips((prev) => {
         const next = { ...prev };
         delete next[clipId];
@@ -1105,6 +940,9 @@ export function useClubStore() {
 
   const updateReservationStatus = useCallback(
     async (reservationId: string, status: ReservationStatus) => {
+      if (!isLiveFirebaseAdmin) {
+        throw new Error('Sem permissão de administração para gerir reservas.');
+      }
       setLocalReservations((prev) => {
         const next = prev.map((r) =>
           r.id === reservationId ? { ...r, status } : r,
@@ -1137,12 +975,10 @@ export function useClubStore() {
     authReady,
     isOwner,
     isAdmin,
-    isDemoMode,
     adminRole,
-    adminAccounts,
-    adminActivations,
     firebaseOnline,
     authError,
+    clearAuthError,
     matches,
     players,
     highlightsByMatch,
@@ -1151,11 +987,12 @@ export function useClubStore() {
     reservations,
     applaudedPhotos,
     signInGoogle,
-    signInDemoProfessor,
+    signInWithEmail,
+    registerWithEmail,
+    sendResetPasswordEmail,
+    resendVerificationEmail,
+    refreshAuthUser,
     signOutGoogle,
-    createAdminAccount,
-    updateAdminAccount,
-    deleteAdminAccount,
     updateMatch,
     addMatch,
     deleteMatch,

@@ -1,56 +1,75 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRightLeft,
+  CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   LogOut,
+  Mail,
+  RefreshCw,
   ShieldCheck,
   UserCheck,
-  Users,
+  UserPlus,
   X,
 } from 'lucide-react';
-import { ADMIN_EMAIL } from '../firebase';
 import { AdminRole, ClubUserView } from '../types';
+import { EmailAuthMode, validateEmailAuthInput } from '../utils/clubLogic';
 
 interface AccountModalProps {
   open: boolean;
   user: ClubUserView | null;
-  isOwner: boolean;
   isAdmin: boolean;
-  isDemoMode: boolean;
   adminRole: AdminRole | null;
   authError: string | null;
+  onClearAuthError: () => void;
   onClose: () => void;
-  onSignInGoogle: (forceSelectAccount?: boolean) => Promise<void>;
-  onSignInDemo: (email: string, code: string) => { valid: boolean; error?: string };
+  onSignInGoogle: (forceSelectAccount?: boolean) => Promise<boolean>;
+  onSignInWithEmail: (email: string, password: string) => Promise<boolean>;
+  onRegisterWithEmail: (
+    displayName: string,
+    email: string,
+    password: string,
+  ) => Promise<{ ok: boolean; verificationSent?: boolean }>;
+  onSendResetPasswordEmail: (email: string) => Promise<boolean>;
+  onResendVerification: () => Promise<boolean>;
+  onRefreshAuthUser: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
-  onOpenBackoffice: (tab?: 'matches' | 'admins') => void;
+  onOpenBackoffice: (tab?: 'matches' | 'squad') => void;
   onOpenLegal?: (section: 'terms' | 'privacy') => void;
 }
 
 export function AccountModal({
   open,
   user,
-  isOwner,
   isAdmin,
-  isDemoMode,
   adminRole,
   authError,
+  onClearAuthError,
   onClose,
   onSignInGoogle,
-  onSignInDemo,
+  onSignInWithEmail,
+  onRegisterWithEmail,
+  onSendResetPasswordEmail,
+  onResendVerification,
+  onRefreshAuthUser,
   onSignOut,
   onOpenBackoffice,
   onOpenLegal,
 }: AccountModalProps) {
-  const [demoEmail, setDemoEmail] = useState('');
-  const [demoPassword, setDemoPassword] = useState('');
-  const [demoError, setDemoError] = useState<string | null>(null);
+  const [authMode, setAuthMode] = useState<EmailAuthMode>('login');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!open) {
-      setDemoError(null);
-      return;
-    }
+    if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -58,20 +77,95 @@ export function AccountModal({
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose, open]);
 
+  useEffect(() => {
+    if (!open) {
+      setLocalError(null);
+      setStatusMessage(null);
+      setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
+    }
+  }, [open]);
+
   if (!open) return null;
 
-  const handleDemoSubmit = (e: FormEvent) => {
+  const switchAuthMode = (nextMode: EmailAuthMode) => {
+    setAuthMode(nextMode);
+    setLocalError(null);
+    setStatusMessage(null);
+    onClearAuthError();
+  };
+
+  const handleGoogleSignIn = async () => {
+    setLocalError(null);
+    setStatusMessage(null);
+    onClearAuthError();
+    setSubmitting(true);
+    try {
+      const ok = await onSignInGoogle(true);
+      if (ok) {
+        onClose();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setDemoError(null);
-    const res = onSignInDemo(demoEmail, demoPassword);
-    if (!res.valid) {
-      setDemoError(res.error || 'Email ou palavra-passe inválidos.');
+    setLocalError(null);
+    setStatusMessage(null);
+    onClearAuthError();
+
+    const check = validateEmailAuthInput({
+      mode: authMode,
+      displayName,
+      email,
+      password,
+      confirmPassword,
+    });
+
+    if (!check.valid || !check.data) {
+      setLocalError(check.error || 'Verifica os dados introduzidos.');
       return;
     }
-    setDemoEmail('');
-    setDemoPassword('');
-    onClose();
+
+    setSubmitting(true);
+    try {
+      if (authMode === 'login') {
+        const ok = await onSignInWithEmail(check.data.email, check.data.password);
+        if (ok) {
+          onClose();
+        }
+      } else if (authMode === 'register') {
+        const res = await onRegisterWithEmail(
+          check.data.displayName,
+          check.data.email,
+          check.data.password,
+        );
+        if (res.ok) {
+          setPassword('');
+          setConfirmPassword('');
+          setStatusMessage(
+            res.verificationSent
+              ? 'Conta criada! Enviámos um email de verificação para a tua caixa de correio.'
+              : 'Conta criada com sucesso!',
+          );
+        }
+      } else {
+        const sent = await onSendResetPasswordEmail(check.data.email);
+        if (sent) {
+          setStatusMessage(
+            'Email de recuperação enviado. Verifica a tua caixa de entrada (e spam) para definir uma nova palavra-passe.',
+          );
+        }
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const visibleError = localError || authError;
 
   return (
     <div
@@ -89,13 +183,19 @@ export function AccountModal({
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-widest text-[#D4AF37]">
-              El Pina d&apos;Or FC · Acesso
+              El Pina d&apos;Or FC · Conta
             </p>
             <h2
               id="account-modal-title"
               className="font-display text-2xl font-bold text-[#F4F2EC]"
             >
-              {user ? 'Sessão do Clube' : 'Conta de Administração & Adeptos'}
+              {user
+                ? 'Sessão Ativa'
+                : authMode === 'register'
+                  ? 'Criar Conta de Adepto'
+                  : authMode === 'reset'
+                    ? 'Recuperar Palavra-passe'
+                    : 'Entrar na App do Clube'}
             </h2>
           </div>
           <button
@@ -108,136 +208,248 @@ export function AccountModal({
           </button>
         </div>
 
-        {(authError || demoError) && (
+        {visibleError && (
           <div
             role="alert"
             className="rounded-xl border border-red-500/40 bg-[#0B0C0E] px-3.5 py-2.5 text-xs text-red-400"
           >
-            {demoError || authError}
+            {visibleError}
           </div>
         )}
 
-        {/* Signed Out View */}
+        {statusMessage && (
+          <div
+            role="status"
+            className="rounded-xl border border-emerald-500/40 bg-[#0B0C0E] px-3.5 py-2.5 text-xs text-emerald-300"
+          >
+            {statusMessage}
+          </div>
+        )}
+
+        {/* Signed Out View: Google + Email/Password + Create Account */}
         {!user ? (
           <div className="space-y-3.5">
-            {/* Credentials Login Card */}
-            <div className="rounded-xl border border-[#D4AF37]/45 bg-[#0B0C0E] p-4 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/35 flex items-center justify-center text-[#D4AF37] shrink-0">
-                  <KeyRound className="w-4 h-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#F4F2EC]">
-                    Conta de Administração
-                  </p>
-                  <p className="text-xs text-[#A3A6AE]">
-                    Entra com email e palavra-passe autorizados
-                  </p>
-                </div>
+            {/* Mode Switcher: Entrar / Criar Conta */}
+            {authMode !== 'reset' && (
+              <div
+                role="tablist"
+                aria-label="Modo de autenticação"
+                className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B0C0E] border border-white/10"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'login'}
+                  onClick={() => switchAuthMode('login')}
+                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
+                    authMode === 'login'
+                      ? 'bg-[#D4AF37] text-[#0B0C0E]'
+                      : 'text-[#A3A6AE] hover:text-[#F4F2EC]'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                  Entrar
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMode === 'register'}
+                  onClick={() => switchAuthMode('register')}
+                  className={`min-h-[40px] rounded-lg text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
+                    authMode === 'register'
+                      ? 'bg-[#D4AF37] text-[#0B0C0E]'
+                      : 'text-[#A3A6AE] hover:text-[#F4F2EC]'
+                  }`}
+                >
+                  <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                  Criar Conta
+                </button>
               </div>
+            )}
 
-              <form onSubmit={handleDemoSubmit} className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="rounded-xl border border-white/15 bg-[#0B0C0E] p-4 space-y-3.5">
+              {authMode !== 'reset' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleGoogleSignIn}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#F4F2EC] text-[#0B0C0E] hover:bg-white disabled:opacity-50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                  >
+                    <UserCheck className="w-4 h-4" aria-hidden="true" />
+                    {authMode === 'register'
+                      ? 'Criar ou Entrar com Google'
+                      : 'Entrar com Google'}
+                  </button>
+
+                  <div className="flex items-center gap-3 text-[11px] text-[#A3A6AE]">
+                    <span className="h-px flex-1 bg-white/10" />
+                    <span>ou com email e palavra-passe</span>
+                    <span className="h-px flex-1 bg-white/10" />
+                  </div>
+                </>
+              )}
+
+              <form onSubmit={handleEmailSubmit} className="space-y-3" noValidate>
+                {authMode === 'register' && (
+                  <div className="space-y-1">
+                    <label htmlFor="auth-display-name" className="block text-xs text-[#A3A6AE]">
+                      Nome completo
+                    </label>
+                    <input
+                      id="auth-display-name"
+                      type="text"
+                      autoComplete="name"
+                      placeholder="Ex: Tiago Ferreira"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1">
+                  <label htmlFor="auth-email" className="block text-xs text-[#A3A6AE]">
+                    Email
+                  </label>
                   <input
+                    id="auth-email"
                     type="email"
-                    required
-                    aria-label="Email da conta"
-                    placeholder="Email"
-                    value={demoEmail}
-                    onChange={(e) => setDemoEmail(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 text-xs text-[#F4F2EC] placeholder:text-[#6B707B]"
-                  />
-                  <input
-                    type="password"
-                    required
-                    aria-label="Palavra-passe da conta"
-                    placeholder="Palavra-passe"
-                    value={demoPassword}
-                    onChange={(e) => setDemoPassword(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 text-xs text-[#F4F2EC] placeholder:text-[#6B707B]"
+                    autoComplete="email"
+                    placeholder="adepto@exemplo.pt"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
                   />
                 </div>
+
+                {authMode !== 'reset' && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="auth-password" className="block text-xs text-[#A3A6AE]">
+                        Palavra-passe
+                      </label>
+                      {authMode === 'login' && (
+                        <button
+                          type="button"
+                          onClick={() => switchAuthMode('reset')}
+                          className="text-[11px] text-[#D4AF37] hover:underline font-medium"
+                        >
+                          Esqueci-me da palavra-passe
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="auth-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete={
+                          authMode === 'register' ? 'new-password' : 'current-password'
+                        }
+                        placeholder={
+                          authMode === 'register'
+                            ? 'Mínimo 6 caracteres'
+                            : 'Introduz a palavra-passe'
+                        }
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full min-h-[44px] pl-3 pr-11 rounded-lg bg-[#14161B] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={
+                          showPassword
+                            ? 'Ocultar palavra-passe'
+                            : 'Mostrar palavra-passe'
+                        }
+                        className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#A3A6AE] hover:text-[#F4F2EC]"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {authMode === 'register' && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="auth-confirm-password"
+                      className="block text-xs text-[#A3A6AE]"
+                    >
+                      Confirmar palavra-passe
+                    </label>
+                    <input
+                      id="auth-confirm-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      placeholder="Repete a palavra-passe"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                    />
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                  disabled={submitting}
+                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] disabled:opacity-50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
                 >
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  Entrar na Conta
+                  {authMode === 'register' ? (
+                    <>
+                      <UserPlus className="w-4 h-4" aria-hidden="true" />
+                      {submitting ? 'A criar conta...' : 'Criar Conta'}
+                    </>
+                  ) : authMode === 'reset' ? (
+                    <>
+                      <KeyRound className="w-4 h-4" aria-hidden="true" />
+                      {submitting ? 'A enviar...' : 'Enviar Email de Recuperação'}
+                    </>
+                  ) : (
+                    <>
+                      <Mail className="w-4 h-4" aria-hidden="true" />
+                      {submitting ? 'A entrar...' : 'Entrar com Email'}
+                    </>
+                  )}
                 </button>
+
+                {authMode === 'reset' && (
+                  <button
+                    type="button"
+                    onClick={() => switchAuthMode('login')}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg border border-white/10 text-xs font-medium text-[#A3A6AE] hover:text-[#F4F2EC] transition-colors inline-flex items-center justify-center gap-1.5"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Voltar ao início de sessão
+                  </button>
+                )}
               </form>
-            </div>
 
-            {/* Google Administration Card */}
-            <div className="rounded-xl border border-white/15 bg-[#0B0C0E] p-4 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-[#D4AF37]/10 border border-[#D4AF37]/25 flex items-center justify-center text-[#D4AF37] shrink-0">
-                  <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#F4F2EC]">
-                    Administração via Google
-                  </p>
-                  <p className="text-xs text-[#A3A6AE]">
-                    Dono do Clube e equipa autorizada
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await onSignInGoogle(true);
-                  onClose();
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-white/15 bg-[#14161B] text-[#F4F2EC] hover:border-[#D4AF37]/60 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
-              >
-                <ShieldCheck className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
-                Entrar na Conta de Administração (Google)
-              </button>
-            </div>
-
-            {/* Fan Access Card */}
-            <div className="rounded-xl border border-white/10 bg-[#0B0C0E] p-4 space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-[#F4F2EC] shrink-0">
-                  <UserCheck className="w-4 h-4" aria-hidden="true" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-[#F4F2EC]">
-                    Conta de Adepto
-                  </p>
-                  <p className="text-xs text-[#A3A6AE]">
-                    Votar no Homem do Jogo e reservar na Loja do Clube
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await onSignInGoogle(false);
-                  onClose();
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-white/15 bg-[#14161B] text-[#F4F2EC] hover:border-[#D4AF37]/50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
-              >
-                <UserCheck className="w-4 h-4" aria-hidden="true" />
-                Entrar como Adepto (Google)
-              </button>
+              <p className="text-[11px] text-[#A3A6AE] leading-relaxed">
+                Cria conta para votar no Homem do Jogo e guardar reservas na Loja do Clube. O Backoffice é exclusivo da conta principal do clube.
+              </p>
             </div>
           </div>
         ) : isAdmin ? (
-          /* Signed In as Admin */
+          /* Signed In as Verified Club Owner */
           <div className="space-y-4">
             <div className="rounded-xl border border-[#D4AF37]/40 bg-[#0B0C0E] p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D4AF37]">
                   <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                  {adminRole || 'Administrador'}
+                  {adminRole || 'Dono do Clube'}
                 </span>
                 <span className="text-[11px] font-mono text-emerald-400">
-                  Sessão Ativa
+                  Sessão Verificada
                 </span>
               </div>
               <p className="text-sm font-semibold text-[#F4F2EC]">
-                {user.displayName || 'Administrador do Clube'}
+                {user.displayName || 'Dono do Clube'}
               </p>
               <p className="text-xs font-mono text-[#A3A6AE] break-all">
                 {user.email}
@@ -257,26 +469,11 @@ export function AccountModal({
                 Abrir Backoffice do Clube
               </button>
 
-              {(isOwner || isDemoMode) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenBackoffice('admins');
-                    onClose();
-                  }}
-                  className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-[#D4AF37]/40 bg-[#0B0C0E] text-[#F4F2EC] hover:border-[#D4AF37] text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
-                >
-                  <Users className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
-                  Criar ou Gerir Contas de Administração
-                </button>
-              )}
-
               <div className="grid grid-cols-2 gap-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={async () => {
-                    await onSignInGoogle(true);
-                  }}
+                  disabled={submitting}
+                  onClick={handleGoogleSignIn}
                   className="min-h-[44px] px-3 py-2 rounded-lg border border-white/15 bg-[#0B0C0E] text-[#A3A6AE] hover:text-[#F4F2EC] hover:border-white/30 text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5"
                 >
                   <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -297,7 +494,7 @@ export function AccountModal({
             </div>
           </div>
         ) : (
-          /* Signed In as Regular Fan */
+          /* Signed In as Regular Fan (strictly no Backoffice access) */
           <div className="space-y-4">
             <div className="rounded-xl border border-white/10 bg-[#0B0C0E] p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -305,8 +502,19 @@ export function AccountModal({
                   <UserCheck className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
                   Conta de Adepto
                 </span>
-                <span className="text-[11px] font-mono text-[#A3A6AE]">
-                  Sem acesso Backoffice
+                <span
+                  className={`text-[11px] font-mono inline-flex items-center gap-1 ${
+                    user.emailVerified ? 'text-emerald-400' : 'text-[#D4AF37]'
+                  }`}
+                >
+                  {user.emailVerified ? (
+                    <>
+                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                      Verificada
+                    </>
+                  ) : (
+                    'Email por verificar'
+                  )}
                 </span>
               </div>
               <p className="text-sm font-semibold text-[#F4F2EC]">
@@ -315,23 +523,71 @@ export function AccountModal({
               <p className="text-xs font-mono text-[#A3A6AE] break-all">
                 {user.email}
               </p>
-              <p className="text-xs text-[#A3A6AE] leading-relaxed pt-1">
-                Para aceder ao Backoffice, inicia sessão com a conta principal ({ADMIN_EMAIL})
-                ou pede ao Dono do Clube para autorizar este email em{' '}
-                <strong className="text-[#F4F2EC]">Contas Admin</strong>.
-              </p>
             </div>
+
+            {!user.emailVerified && (
+              <div className="rounded-xl border border-[#D4AF37]/35 bg-[#0B0C0E] p-3.5 space-y-2.5">
+                <p className="text-xs text-[#A3A6AE] leading-relaxed">
+                  Abre o link de confirmação enviado para <span className="text-[#F4F2EC] font-mono">{user.email}</span> para sincronizar os teus votos e reservas na nuvem.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setLocalError(null);
+                      setStatusMessage(null);
+                      setSubmitting(true);
+                      try {
+                        const sent = await onResendVerification();
+                        if (sent) {
+                          setStatusMessage('Reenviámos o email de verificação.');
+                        }
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-2.5 py-2 rounded-lg border border-white/15 bg-[#14161B] text-[11px] font-medium text-[#F4F2EC] hover:border-[#D4AF37] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[#D4AF37]" aria-hidden="true" />
+                    Reenviar email
+                  </button>
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={async () => {
+                      setLocalError(null);
+                      setStatusMessage(null);
+                      setSubmitting(true);
+                      try {
+                        const verified = await onRefreshAuthUser();
+                        setStatusMessage(
+                          verified
+                            ? 'Email confirmado com sucesso!'
+                            : 'O email ainda aparece como pendente. Confirma no link recebido e tenta de novo.',
+                        );
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="min-h-[40px] px-2.5 py-2 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[11px] font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B0C0E] inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    Já verifiquei
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="space-y-2.5">
               <button
                 type="button"
-                onClick={async () => {
-                  await onSignInGoogle(true);
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#D4AF37] text-[#0B0C0E] hover:bg-[#E5C158] text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                disabled={submitting}
+                onClick={handleGoogleSignIn}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-white/15 bg-[#0B0C0E] text-[#F4F2EC] hover:border-[#D4AF37]/50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
               >
-                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                Trocar para Conta de Administração (Google)
+                <ArrowRightLeft className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
+                Entrar com outra Conta Google
               </button>
               <button
                 type="button"

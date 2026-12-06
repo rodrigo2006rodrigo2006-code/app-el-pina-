@@ -10,7 +10,7 @@ export type ReservationStatus = 'pending' | 'confirmed' | 'picked_up';
 
 export type AppMode = 'fan' | 'backoffice';
 
-export type BackofficeTab = 'matches' | 'squad' | 'highlights' | 'shop' | 'admins';
+export type BackofficeTab = 'matches' | 'squad' | 'highlights' | 'shop';
 
 export type FanTab = 'matches' | 'squad' | 'mvp' | 'chants' | 'shop' | 'gallery';
 
@@ -200,5 +200,5 @@ export interface AdminActivationRecord {
 export interface ClubUserView {
   displayName: string | null;
   email: string | null;
-  isDemo?: boolean;
+  emailVerified?: boolean;
 }

@@ -50,6 +50,7 @@ import {
 import { StadiumChantSynth } from '../utils/chantSynth';
 import { MatchHighlightsSection } from './MatchHighlightsSection';
 import { PhotoLightbox } from './PhotoLightbox';
+import { PWAInstallButton } from './PWAInstallButton';
 import { ResilientImage } from './ResilientImage';
 import { SquadRosterSection } from './SquadRosterSection';
 import { TeamBadge } from './TeamBadge';
@@ -495,6 +496,7 @@ export function FanAppView({
         {/* TAB 1: MATCH CENTER */}
         {activeTab === 'matches' && (
           <section aria-labelledby="match-center-heading" className="space-y-8">
+            <PWAInstallButton variant="banner" />
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div className="space-y-1">
                 <p className="text-xs font-medium text-[#D4AF37]">

@@ -32,22 +32,8 @@ service cloud.firestore {
         request.auth.token.email.lower() == 'rodrigo2006rodrigo2006@gmail.com';
     }
 
-    function isActiveInvitedAdmin() {
-      return exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true &&
-        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId is string &&
-        exists(/databases/$(database)/documents/adminInvites/$(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId)) &&
-        get(/databases/$(database)/documents/adminInvites/$(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId)).data.active == true &&
-        request.auth.token.email is string &&
-        get(/databases/$(database)/documents/adminInvites/$(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId)).data.email == request.auth.token.email.lower();
-    }
-
     function isAdmin() {
-      return isVerified() && (
-        (request.auth.token.email is string &&
-          request.auth.token.email.lower() == 'rodrigo2006rodrigo2006@gmail.com') ||
-        isActiveInvitedAdmin()
-      );
+      return isOwner();
     }
 
     function isValidMatch(data) {
@@ -171,39 +157,6 @@ service cloud.firestore {
       data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40;
     }
 
-    function isValidAdminInvite(data) {
-      return data.keys().hasAll([
-        'displayName', 'email', 'role', 'active', 'invitedByEmail', 'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'displayName', 'email', 'role', 'active', 'invitedByEmail', 'createdAt', 'updatedAt'
-      ]) &&
-      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
-      data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
-      data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$') &&
-      data.role in ['Dono do Clube', 'Administrador Geral', 'Treinador Principal', 'Gestor de Plantel'] &&
-      data.active is bool &&
-      data.invitedByEmail is string && data.invitedByEmail.size() >= 5 && data.invitedByEmail.size() <= 120 &&
-      data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
-      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
-    }
-
-    function isValidAdminActivation(data) {
-      return data.keys().hasAll([
-        'uid', 'email', 'displayName', 'role', 'inviteId', 'active', 'createdAt', 'updatedAt'
-      ]) &&
-      data.keys().hasOnly([
-        'uid', 'email', 'displayName', 'role', 'inviteId', 'active', 'createdAt', 'updatedAt'
-      ]) &&
-      isValidId(data.uid) &&
-      data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
-      data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
-      data.role in ['Dono do Clube', 'Administrador Geral', 'Treinador Principal', 'Gestor de Plantel'] &&
-      isValidId(data.inviteId) &&
-      data.active is bool &&
-      data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 40 &&
-      data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 40;
-    }
 
     match /matches/{matchId} {
       allow get: if isValidId(matchId);
@@ -288,54 +241,16 @@ service cloud.firestore {
     }
 
     match /adminInvites/{inviteId} {
-      allow get: if isVerified() && isValidId(inviteId) && (
-        isOwner() ||
-        existing().email == request.auth.token.email.lower()
-      );
-      allow list: if isVerified() && (
-        isOwner() ||
-        resource.data.email == request.auth.token.email.lower()
-      );
-      allow create: if isOwner() && isValidId(inviteId) && isValidAdminInvite(incoming());
-      allow update: if isOwner() && isValidId(inviteId) && isValidAdminInvite(incoming()) &&
-        incoming().createdAt == existing().createdAt &&
-        incoming().email == existing().email &&
-        incoming().invitedByEmail == existing().invitedByEmail &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt']);
+      allow get: if isOwner() && isValidId(inviteId);
+      allow list: if isOwner();
+      allow create, update: if false;
       allow delete: if isOwner() && isValidId(inviteId);
     }
 
     match /admins/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isOwner());
+      allow get: if isOwner() && isValidId(uid);
       allow list: if isOwner();
-      allow create: if isVerified() && isValidId(uid) && isValidAdminActivation(incoming()) && (
-        isOwner() ||
-        (
-          uid == request.auth.uid &&
-          incoming().uid == request.auth.uid &&
-          request.auth.token.email is string &&
-          incoming().email == request.auth.token.email.lower() &&
-          incoming().active == true &&
-          exists(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)) &&
-          get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.email == request.auth.token.email.lower() &&
-          get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.active == true &&
-          incoming().role == get(/databases/$(database)/documents/adminInvites/$(incoming().inviteId)).data.role
-        )
-      );
-      allow update: if isVerified() && isValidId(uid) && isValidAdminActivation(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
-        incoming().inviteId == existing().inviteId &&
-        incoming().createdAt == existing().createdAt &&
-        (
-          (isOwner() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'active', 'updatedAt'])) ||
-          (
-            uid == request.auth.uid &&
-            incoming().role == existing().role &&
-            incoming().active == existing().active &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
-          )
-        );
+      allow create, update: if false;
       allow delete: if isOwner() && isValidId(uid);
     }
   }
