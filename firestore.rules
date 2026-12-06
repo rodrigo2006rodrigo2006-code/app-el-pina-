@@ -43,7 +43,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isOwner() || (isVerified() && isActiveInvitedAdmin());
+      return isOwner() || (isSignedIn() && isActiveInvitedAdmin());
     }
 
     function isValidMatch(data) {
@@ -259,7 +259,7 @@ service cloud.firestore {
     match /mvpVotes/{voteId} {
       allow get: if isSignedIn() && isValidId(voteId) && (existing().voterUid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.voterUid == request.auth.uid || isAdmin());
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(voteId) &&
         isValidMvpVote(incoming()) &&
         voteId == incoming().matchId + '_' + request.auth.uid &&
@@ -270,7 +270,7 @@ service cloud.firestore {
     match /merchReservations/{reservationId} {
       allow get: if isSignedIn() && isValidId(reservationId) && (existing().ownerUid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.ownerUid == request.auth.uid || isAdmin());
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(reservationId) &&
         isValidMerchReservation(incoming()) &&
         incoming().ownerUid == request.auth.uid &&
@@ -285,9 +285,13 @@ service cloud.firestore {
     }
 
     match /adminInvites/{inviteId} {
-      allow get: if isVerified() && isValidId(inviteId) && (
+      allow get: if isSignedIn() && isValidId(inviteId) && (
         isOwner() ||
-        (request.auth.token.email is string && existing().email == request.auth.token.email.lower())
+        (isVerified() && request.auth.token.email is string && existing().email == request.auth.token.email.lower()) ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.inviteId == inviteId
+        )
       );
       allow list: if isVerified() && (
         isOwner() ||
@@ -303,7 +307,7 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (request.auth.uid == uid || isOwner());
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isOwner());
       allow list: if isOwner();
       allow create: if isVerified() && isValidId(uid) && isValidAdminActivation(incoming()) && (
         isOwner() ||

@@ -8,7 +8,6 @@ import {
   KeyRound,
   LogOut,
   Mail,
-  RefreshCw,
   ShieldCheck,
   UserCheck,
   UserPlus,
@@ -33,10 +32,8 @@ interface AccountModalProps {
     displayName: string,
     email: string,
     password: string,
-  ) => Promise<{ ok: boolean; verificationSent?: boolean }>;
+  ) => Promise<boolean>;
   onSendResetPasswordEmail: (email: string) => Promise<boolean>;
-  onResendVerification: () => Promise<boolean>;
-  onRefreshAuthUser: () => Promise<boolean>;
   onSignOut: () => Promise<void>;
   onOpenBackoffice: (tab?: 'matches' | 'squad' | 'admins') => void;
   onOpenLegal?: (section: 'terms' | 'privacy') => void;
@@ -55,8 +52,6 @@ export function AccountModal({
   onSignInWithEmail,
   onRegisterWithEmail,
   onSendResetPasswordEmail,
-  onResendVerification,
-  onRefreshAuthUser,
   onSignOut,
   onOpenBackoffice,
   onOpenLegal,
@@ -141,19 +136,13 @@ export function AccountModal({
           onClose();
         }
       } else if (authMode === 'register') {
-        const res = await onRegisterWithEmail(
+        const ok = await onRegisterWithEmail(
           check.data.displayName,
           check.data.email,
           check.data.password,
         );
-        if (res.ok) {
-          setPassword('');
-          setConfirmPassword('');
-          setStatusMessage(
-            res.verificationSent
-              ? 'Conta criada! Enviámos um email de verificação para a tua caixa de correio.'
-              : 'Conta criada com sucesso!',
-          );
+        if (ok) {
+          onClose();
         }
       } else {
         const sent = await onSendResetPasswordEmail(check.data.email);
@@ -313,13 +302,13 @@ export function AccountModal({
 
                 <div className="space-y-1">
                   <label htmlFor="auth-email" className="block text-xs text-[#A3A6AE]">
-                    Email
+                    Email (qualquer fornecedor)
                   </label>
                   <input
                     id="auth-email"
                     type="email"
                     autoComplete="email"
-                    placeholder="adepto@exemplo.pt"
+                    placeholder="nome@outlook.pt, sapo.pt, gmail.com..."
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full min-h-[44px] px-3 rounded-lg bg-[#14161B] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
@@ -434,7 +423,7 @@ export function AccountModal({
               </form>
 
               <p className="text-[11px] text-[#A3A6AE] leading-relaxed">
-                Cria conta para votar no Homem do Jogo e guardar reservas na Loja do Clube. O Backoffice é exclusivo de contas autorizadas pela direção.
+                Podes entrar com Google ou com qualquer email (Outlook, Hotmail, Sapo, iCloud, Gmail ou outro). O Backoffice é exclusivo de contas autorizadas pela direção.
               </p>
             </div>
           </div>
@@ -490,7 +479,12 @@ export function AccountModal({
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={handleGoogleSignIn}
+                  onClick={async () => {
+                    setLocalError(null);
+                    setStatusMessage(null);
+                    await onSignOut();
+                    switchAuthMode('login');
+                  }}
                   className="min-h-[44px] px-3 py-2 rounded-lg border border-white/15 bg-[#0B0C0E] text-[#A3A6AE] hover:text-[#F4F2EC] hover:border-white/30 text-xs font-medium transition-colors inline-flex items-center justify-center gap-1.5"
                 >
                   <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -519,19 +513,9 @@ export function AccountModal({
                   <UserCheck className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
                   Conta de Adepto
                 </span>
-                <span
-                  className={`text-[11px] font-mono inline-flex items-center gap-1 ${
-                    user.emailVerified ? 'text-emerald-400' : 'text-[#D4AF37]'
-                  }`}
-                >
-                  {user.emailVerified ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-                      Verificada
-                    </>
-                  ) : (
-                    'Email por verificar'
-                  )}
+                <span className="text-[11px] font-mono inline-flex items-center gap-1 text-emerald-400">
+                  <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                  Sessão Ativa
                 </span>
               </div>
               <p className="text-sm font-semibold text-[#F4F2EC]">
@@ -542,69 +526,20 @@ export function AccountModal({
               </p>
             </div>
 
-            {!user.emailVerified && (
-              <div className="rounded-xl border border-[#D4AF37]/35 bg-[#0B0C0E] p-3.5 space-y-2.5">
-                <p className="text-xs text-[#A3A6AE] leading-relaxed">
-                  Abre o link de confirmação enviado para <span className="text-[#F4F2EC] font-mono">{user.email}</span> para sincronizar os teus votos e reservas na nuvem.
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={async () => {
-                      setLocalError(null);
-                      setStatusMessage(null);
-                      setSubmitting(true);
-                      try {
-                        const sent = await onResendVerification();
-                        if (sent) {
-                          setStatusMessage('Reenviámos o email de verificação.');
-                        }
-                      } finally {
-                        setSubmitting(false);
-                      }
-                    }}
-                    className="min-h-[40px] px-2.5 py-2 rounded-lg border border-white/15 bg-[#14161B] text-[11px] font-medium text-[#F4F2EC] hover:border-[#D4AF37] inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Mail className="w-3.5 h-3.5 text-[#D4AF37]" aria-hidden="true" />
-                    Reenviar email
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submitting}
-                    onClick={async () => {
-                      setLocalError(null);
-                      setStatusMessage(null);
-                      setSubmitting(true);
-                      try {
-                        const verified = await onRefreshAuthUser();
-                        setStatusMessage(
-                          verified
-                            ? 'Email confirmado com sucesso!'
-                            : 'O email ainda aparece como pendente. Confirma no link recebido e tenta de novo.',
-                        );
-                      } finally {
-                        setSubmitting(false);
-                      }
-                    }}
-                    className="min-h-[40px] px-2.5 py-2 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[11px] font-semibold text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B0C0E] inline-flex items-center justify-center gap-1.5 transition-colors"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                    Já verifiquei
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className="space-y-2.5">
               <button
                 type="button"
                 disabled={submitting}
-                onClick={handleGoogleSignIn}
+                onClick={async () => {
+                  setLocalError(null);
+                  setStatusMessage(null);
+                  await onSignOut();
+                  switchAuthMode('login');
+                }}
                 className="w-full min-h-[44px] px-4 py-2.5 rounded-lg border border-white/15 bg-[#0B0C0E] text-[#F4F2EC] hover:border-[#D4AF37]/50 text-xs font-semibold transition-colors inline-flex items-center justify-center gap-2"
               >
                 <ArrowRightLeft className="w-4 h-4 text-[#D4AF37]" aria-hidden="true" />
-                Entrar com outra Conta Google
+                Entrar com outra Conta
               </button>
               <button
                 type="button"

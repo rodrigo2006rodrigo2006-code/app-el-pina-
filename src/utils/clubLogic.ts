@@ -1256,6 +1256,7 @@ export interface AdminAccountInput {
   email: string;
   role: AdminRole;
   active?: boolean;
+  password?: string;
 }
 
 export interface ValidatedAdminAccount {
@@ -1263,6 +1264,7 @@ export interface ValidatedAdminAccount {
   email: string;
   role: AdminRole;
   active: boolean;
+  password?: string;
 }
 
 export function normalizeEmail(email: string): string {
@@ -1276,6 +1278,7 @@ export function validateAdminAccountInput(
 ): { valid: boolean; error?: string; data?: ValidatedAdminAccount } {
   const displayName = input.displayName.trim();
   const email = normalizeEmail(input.email);
+  const password = input.password ?? '';
 
   if (displayName.length < 2 || displayName.length > 60) {
     return {
@@ -1291,7 +1294,7 @@ export function validateAdminAccountInput(
   ) {
     return {
       valid: false,
-      error: 'Indica um endereço de email válido (ex: nome@gmail.com).',
+      error: 'Indica um endereço de email válido de qualquer fornecedor (ex: nome@exemplo.pt).',
     };
   }
 
@@ -1313,6 +1316,21 @@ export function validateAdminAccountInput(
     return { valid: false, error: 'Seleciona um cargo válido para a conta.' };
   }
 
+  if (password.length > 0) {
+    if (password.length < 6) {
+      return {
+        valid: false,
+        error: 'A palavra-passe deve ter pelo menos 6 caracteres (ou deixa em branco para entrar com Google).',
+      };
+    }
+    if (password.length > 128) {
+      return {
+        valid: false,
+        error: 'A palavra-passe é demasiado longa (máximo 128 caracteres).',
+      };
+    }
+  }
+
   return {
     valid: true,
     data: {
@@ -1320,6 +1338,7 @@ export function validateAdminAccountInput(
       email,
       role: input.role,
       active: input.active ?? true,
+      ...(password.length > 0 ? { password } : {}),
     },
   };
 }
@@ -1337,7 +1356,7 @@ export function resolveAdminSessionStatus(
   invites: AdminAccount[],
   activationDoc?: AdminActivationRecord | null,
 ): ResolvedAdminSession {
-  if (!user?.email || !user.emailVerified) {
+  if (!user?.email) {
     return { isOwner: false, isAdmin: false, role: null, activeInvite: null };
   }
 
@@ -1362,7 +1381,8 @@ export function resolveAdminSessionStatus(
     activationDoc != null &&
     activationDoc.active &&
     activationDoc.inviteId === activeInvite.id &&
-    normalizeEmail(activationDoc.email) === normalized;
+    normalizeEmail(activationDoc.email) === normalized &&
+    (!user.uid || activationDoc.uid === user.uid);
 
   return {
     isOwner: false,

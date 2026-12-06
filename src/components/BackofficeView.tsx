@@ -6,6 +6,8 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Eye,
+  EyeOff,
   Film,
   Minus,
   Play,
@@ -172,7 +174,9 @@ interface BackofficeViewProps {
     reservationId: string,
     status: ReservationStatus,
   ) => Promise<void>;
-  onCreateAdminAccount: (input: AdminAccountInput) => Promise<AdminAccount>;
+  onCreateAdminAccount: (
+    input: AdminAccountInput,
+  ) => Promise<{ account: AdminAccount; authProvisioned: boolean }>;
   onUpdateAdminAccount: (
     inviteId: string,
     updates: { displayName?: string; role?: AdminRole; active?: boolean },
@@ -220,6 +224,8 @@ export function BackofficeView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [newAdminName, setNewAdminName] = useState('');
   const [newAdminEmail, setNewAdminEmail] = useState('');
+  const [newAdminPassword, setNewAdminPassword] = useState('');
+  const [showNewAdminPassword, setShowNewAdminPassword] = useState(false);
   const [newAdminRole, setNewAdminRole] = useState<AdminRole>('Administrador Geral');
   const [savingAdmin, setSavingAdmin] = useState(false);
   const [confirmDeleteAdminId, setConfirmDeleteAdminId] = useState<string | null>(null);
@@ -692,6 +698,7 @@ export function BackofficeView({
         email: newAdminEmail,
         role: newAdminRole,
         active: true,
+        password: newAdminPassword,
       },
       adminAccounts.map((a) => a.email),
       ADMIN_EMAIL,
@@ -703,13 +710,21 @@ export function BackofficeView({
 
     setSavingAdmin(true);
     try {
-      const created = await onCreateAdminAccount(check.data);
+      const result = await onCreateAdminAccount(check.data);
       setNewAdminName('');
       setNewAdminEmail('');
+      setNewAdminPassword('');
+      setShowNewAdminPassword(false);
       setNewAdminRole('Administrador Geral');
-      setFeedbackMsg(
-        `Conta de administração autorizada para ${created.email}. Assim que iniciar sessão com Google ou com Email verificado, terá acesso ao Backoffice.`,
-      );
+      if (result.authProvisioned) {
+        setFeedbackMsg(
+          `Conta criada e ativada para ${result.account.email}! Já pode entrar na app com esse email e palavra-passe para aceder ao Backoffice.`,
+        );
+      } else {
+        setFeedbackMsg(
+          `Email ${result.account.email} autorizado! Assim que a pessoa iniciar sessão com Google, terá acesso ao Backoffice.`,
+        );
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Não foi possível criar a conta de administração.',
@@ -2452,6 +2467,7 @@ export function BackofficeView({
                 {/* Create Admin Form */}
                 <form
                   onSubmit={handleCreateAdminSubmit}
+                  noValidate
                   className="lg:col-span-5 bg-[#14161B] border border-white/10 rounded-2xl p-5 sm:p-6 space-y-4"
                 >
                   <div className="flex items-center gap-2">
@@ -2461,7 +2477,7 @@ export function BackofficeView({
                     </h3>
                   </div>
                   <p className="text-xs text-[#A3A6AE] leading-relaxed">
-                    Autoriza outro elemento da direção ou equipa técnica pelo respetivo email. Assim que essa pessoa entrar com Google ou criar conta com esse email verificado, o Backoffice desbloqueia automaticamente.
+                    Cria uma conta com email e palavra-passe (qualquer fornecedor) para acesso imediato, ou deixa a palavra-passe vazia para autorizar apenas entrada com Google.
                   </p>
 
                   <label className="block space-y-1.5 text-xs">
@@ -2479,17 +2495,55 @@ export function BackofficeView({
                   </label>
 
                   <label className="block space-y-1.5 text-xs">
-                    <span className="text-[#A3A6AE]">Email da conta</span>
+                    <span className="text-[#A3A6AE]">Email da conta (qualquer fornecedor)</span>
                     <input
                       type="email"
                       required
                       maxLength={120}
-                      placeholder="Ex: direcao@gmail.com"
+                      placeholder="Ex: treinador@outlook.pt ou nome@sapo.pt"
                       value={newAdminEmail}
                       onChange={(e) => setNewAdminEmail(e.target.value)}
                       className="w-full min-h-[44px] px-3 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
                     />
                   </label>
+
+                  <div className="space-y-1.5 text-xs">
+                    <label htmlFor="admin-create-password" className="block text-[#A3A6AE]">
+                      Palavra-passe inicial (opcional)
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="admin-create-password"
+                        type={showNewAdminPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        minLength={6}
+                        maxLength={128}
+                        placeholder="Mínimo 6 caracteres (ou deixa vazio para Google)"
+                        value={newAdminPassword}
+                        onChange={(e) => setNewAdminPassword(e.target.value)}
+                        className="w-full min-h-[44px] pl-3 pr-11 rounded-lg bg-[#0B0C0E] border border-white/15 text-sm text-[#F4F2EC] placeholder:text-[#6B707B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewAdminPassword((v) => !v)}
+                        aria-label={
+                          showNewAdminPassword
+                            ? 'Ocultar palavra-passe'
+                            : 'Mostrar palavra-passe'
+                        }
+                        className="absolute right-1 top-1/2 -translate-y-1/2 min-w-[38px] min-h-[38px] flex items-center justify-center rounded-md text-[#A3A6AE] hover:text-[#F4F2EC]"
+                      >
+                        {showNewAdminPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[#A3A6AE] leading-relaxed">
+                      Se definires palavra-passe, a conta é criada e ativada de imediato para entrar sem confirmação por email.
+                    </p>
+                  </div>
 
                   <label className="block space-y-1.5 text-xs">
                     <span className="text-[#A3A6AE]">Cargo no clube</span>
@@ -2533,7 +2587,7 @@ export function BackofficeView({
                         Ainda não foi adicionada nenhuma conta secundária de administração.
                       </p>
                       <p>
-                        Usa o formulário ao lado para autorizar outra conta (com Google ou email verificado) a gerir o Backoffice.
+                        Usa o formulário ao lado para criar uma conta com palavra-passe ou autorizar um email Google a gerir o Backoffice.
                       </p>
                     </div>
                   ) : (

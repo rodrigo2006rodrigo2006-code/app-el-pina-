@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { deleteApp, initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User,
   createUserWithEmailAndPassword,
+  getAuth,
+  inMemoryPersistence,
   onAuthStateChanged,
-  sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -26,6 +29,7 @@ import {
   OperationType,
   auth,
   db,
+  firebaseConfig,
   googleProvider,
   handleFirestoreError,
   testConnection,
@@ -301,38 +305,14 @@ export function useClubStore() {
   }, []);
 
 
-  // Listen to adminInvites & /admins activation docs for verified users
+  // Listen to /admins/{uid} and linked adminInvites for signed-in users
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || !user.email) {
+    if (!authReady || !user || !user.email) {
       setRemoteAdminInvites([]);
       setSelfActivationDoc(null);
       setAdminActivations([]);
       return;
     }
-
-    const invitesPath = 'adminInvites';
-    const userEmailLower = normalizeEmail(user.email);
-    const inviteQuery = isOwner
-      ? collection(db, invitesPath)
-      : query(collection(db, invitesPath), where('email', '==', userEmailLower));
-
-    const unsubInvites = onSnapshot(
-      inviteQuery,
-      (snapshot) => {
-        const docs: AdminAccount[] = snapshot.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<AdminAccount, 'id'>),
-        }));
-        setRemoteAdminInvites(docs);
-      },
-      (error) => {
-        if (error.message.includes('offline')) {
-          setFirebaseOnline(false);
-        } else if (!error.message.includes('PERMISSION_DENIED')) {
-          handleFirestoreError(error, OperationType.LIST, invitesPath);
-        }
-      },
-    );
 
     const selfAdminRef = doc(db, 'admins', user.uid);
     const unsubSelfAdmin = onSnapshot(
@@ -352,6 +332,33 @@ export function useClubStore() {
         }
       },
     );
+
+    let unsubInvites = () => {};
+    if (user.emailVerified) {
+      const invitesPath = 'adminInvites';
+      const userEmailLower = normalizeEmail(user.email);
+      const inviteQuery = isOwner
+        ? collection(db, invitesPath)
+        : query(collection(db, invitesPath), where('email', '==', userEmailLower));
+
+      unsubInvites = onSnapshot(
+        inviteQuery,
+        (snapshot) => {
+          const docs: AdminAccount[] = snapshot.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<AdminAccount, 'id'>),
+          }));
+          setRemoteAdminInvites(docs);
+        },
+        (error) => {
+          if (error.message.includes('offline')) {
+            setFirebaseOnline(false);
+          } else if (!error.message.includes('PERMISSION_DENIED')) {
+            handleFirestoreError(error, OperationType.LIST, invitesPath);
+          }
+        },
+      );
+    }
 
     let unsubAllAdmins = () => {};
     if (isOwner) {
@@ -375,7 +382,43 @@ export function useClubStore() {
     };
   }, [authReady, authVersion, isOwner, user]);
 
-  // Auto-activate /admins/{uid} when an invited verified user signs in
+  // Load linked invite document for pre-provisioned password admins (without requiring email verification)
+  useEffect(() => {
+    if (!authReady || !user || user.emailVerified || isOwner || !selfActivationDoc?.inviteId) {
+      return;
+    }
+
+    const inviteRef = doc(db, 'adminInvites', selfActivationDoc.inviteId);
+    const unsubLinkedInvite = onSnapshot(
+      inviteRef,
+      (snap) => {
+        if (snap.exists()) {
+          const docData = {
+            id: snap.id,
+            ...(snap.data() as Omit<AdminAccount, 'id'>),
+          };
+          setRemoteAdminInvites([docData]);
+        } else {
+          setRemoteAdminInvites([]);
+        }
+      },
+      (error) => {
+        if (error.message.includes('offline')) {
+          setFirebaseOnline(false);
+        } else if (!error.message.includes('PERMISSION_DENIED')) {
+          handleFirestoreError(
+            error,
+            OperationType.GET,
+            `adminInvites/${selfActivationDoc.inviteId}`,
+          );
+        }
+      },
+    );
+
+    return () => unsubLinkedInvite();
+  }, [authReady, isOwner, selfActivationDoc?.inviteId, user]);
+
+  // Auto-activate /admins/{uid} when an invited verified user (e.g. Google Sign-In) logs in
   useEffect(() => {
     if (!authReady || !user || !user.emailVerified || !user.email || isOwner || !firebaseOnline) {
       return;
@@ -509,28 +552,17 @@ export function useClubStore() {
   }, []);
 
   const registerWithEmail = useCallback(
-    async (
-      displayName: string,
-      email: string,
-      password: string,
-    ): Promise<{ ok: boolean; verificationSent?: boolean }> => {
+    async (displayName: string, email: string, password: string): Promise<boolean> => {
       setAuthError(null);
       try {
         const cred = await createUserWithEmailAndPassword(auth, normalizeEmail(email), password);
         await updateProfile(cred.user, { displayName: displayName.trim() });
         setUser(cred.user);
         setAuthVersion((v) => v + 1);
-        let verificationSent = false;
-        try {
-          await sendEmailVerification(cred.user);
-          verificationSent = true;
-        } catch {
-          // Verification email optional if rate-limited
-        }
-        return { ok: true, verificationSent };
+        return true;
       } catch (err) {
         setAuthError(mapFirebaseAuthErrorPt(err));
-        return { ok: false };
+        return false;
       }
     },
     [],
@@ -539,35 +571,9 @@ export function useClubStore() {
   const sendResetPasswordEmail = useCallback(async (email: string): Promise<boolean> => {
     setAuthError(null);
     try {
+      auth.languageCode = 'pt';
       await sendPasswordResetEmail(auth, normalizeEmail(email));
       return true;
-    } catch (err) {
-      setAuthError(mapFirebaseAuthErrorPt(err));
-      return false;
-    }
-  }, []);
-
-  const resendVerificationEmail = useCallback(async (): Promise<boolean> => {
-    setAuthError(null);
-    if (!auth.currentUser) return false;
-    try {
-      await sendEmailVerification(auth.currentUser);
-      return true;
-    } catch (err) {
-      setAuthError(mapFirebaseAuthErrorPt(err));
-      return false;
-    }
-  }, []);
-
-  const refreshAuthUser = useCallback(async (): Promise<boolean> => {
-    setAuthError(null);
-    if (!auth.currentUser) return false;
-    try {
-      await auth.currentUser.reload();
-      await auth.currentUser.getIdToken(true);
-      setUser(auth.currentUser);
-      setAuthVersion((v) => v + 1);
-      return auth.currentUser.emailVerified;
     } catch (err) {
       setAuthError(mapFirebaseAuthErrorPt(err));
       return false;
@@ -582,7 +588,9 @@ export function useClubStore() {
   }, [user]);
 
   const createAdminAccount = useCallback(
-    async (input: AdminAccountInput): Promise<AdminAccount> => {
+    async (
+      input: AdminAccountInput,
+    ): Promise<{ account: AdminAccount; authProvisioned: boolean }> => {
       if (!isOwner || !user?.email) {
         throw new Error('Apenas o Dono do Clube pode criar contas de administração.');
       }
@@ -593,6 +601,42 @@ export function useClubStore() {
       );
       if (!check.valid || !check.data) {
         throw new Error(check.error || 'Dados inválidos.');
+      }
+
+      let authProvisioned = false;
+      let provisionedUid: string | null = null;
+
+      if (check.data.password) {
+        const secondaryApp = initializeApp(
+          firebaseConfig,
+          `admin-provision-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        );
+        const secondaryAuth = getAuth(secondaryApp);
+        try {
+          await setPersistence(secondaryAuth, inMemoryPersistence);
+          const cred = await createUserWithEmailAndPassword(
+            secondaryAuth,
+            check.data.email,
+            check.data.password,
+          );
+          await updateProfile(cred.user, { displayName: check.data.displayName });
+          authProvisioned = true;
+          provisionedUid = cred.user.uid;
+        } catch (err) {
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: unknown }).code || '')
+              : '';
+          if (code === 'auth/email-already-in-use') {
+            throw new Error(
+              'Já existe uma conta registada com este email. Deixa a palavra-passe em branco para autorizar o email existente.',
+            );
+          }
+          throw new Error(mapFirebaseAuthErrorPt(err));
+        } finally {
+          await signOut(secondaryAuth).catch(() => {});
+          await deleteApp(secondaryApp).catch(() => {});
+        }
       }
 
       const id = `adm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -611,12 +655,25 @@ export function useClubStore() {
       if (firebaseOnline) {
         try {
           await setDoc(doc(db, 'adminInvites', id), payload);
+          if (provisionedUid) {
+            const activationPayload: AdminActivationRecord = {
+              uid: provisionedUid,
+              email: check.data.email,
+              displayName: check.data.displayName,
+              role: check.data.role,
+              inviteId: id,
+              active: check.data.active,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+            await setDoc(doc(db, 'admins', provisionedUid), activationPayload);
+          }
         } catch (error) {
           handleFirestoreError(error, OperationType.CREATE, `adminInvites/${id}`);
         }
       }
 
-      return created;
+      return { account: created, authProvisioned };
     },
     [adminAccounts, firebaseOnline, isOwner, user],
   );
@@ -1096,7 +1153,7 @@ export function useClubStore() {
         return next;
       });
 
-      if (user && user.emailVerified && firebaseOnline) {
+      if (user && firebaseOnline) {
         const voteId = `${matchId}_${user.uid}`;
         try {
           await setDoc(doc(db, 'mvpVotes', voteId), {
@@ -1137,7 +1194,7 @@ export function useClubStore() {
         return next;
       });
 
-      if (user && user.emailVerified && firebaseOnline) {
+      if (user && firebaseOnline) {
         try {
           await setDoc(doc(db, 'merchReservations', id), {
             itemId: reservation.itemId,
@@ -1216,8 +1273,6 @@ export function useClubStore() {
     signInWithEmail,
     registerWithEmail,
     sendResetPasswordEmail,
-    resendVerificationEmail,
-    refreshAuthUser,
     signOutGoogle,
     createAdminAccount,
     updateAdminAccount,

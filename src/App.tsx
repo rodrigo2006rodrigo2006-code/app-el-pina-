@@ -84,8 +84,6 @@ function ClubFanApp() {
         onSignInWithEmail={store.signInWithEmail}
         onRegisterWithEmail={store.registerWithEmail}
         onSendResetPasswordEmail={store.sendResetPasswordEmail}
-        onResendVerification={store.resendVerificationEmail}
-        onRefreshAuthUser={store.refreshAuthUser}
         onSignOut={store.signOutGoogle}
         onOpenBackoffice={(tab = 'matches') => {
           if (!store.isAdmin) return;

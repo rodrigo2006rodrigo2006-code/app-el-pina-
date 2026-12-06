@@ -1020,7 +1020,7 @@ test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, inv
   assert.equal(suspendedSession.isAdmin, false);
   assert.equal(suspendedSession.role, null);
 
-  // Unverified email never gets admin (even if email matches owner or invite)
+  // Unverified email never gets owner access (spoof guard)
   const unverifiedOwnerSession = resolveAdminSessionStatus(
     { email: ownerEmail, emailVerified: false, uid: 'uid_spoof' },
     ownerEmail,
@@ -1030,13 +1030,24 @@ test('validateAdminAccountInput and resolveAdminSessionStatus enforce owner, inv
   assert.equal(unverifiedOwnerSession.isAdmin, false);
   assert.equal(unverifiedOwnerSession.isOwner, false);
 
-  const unverifiedInvitedSession = resolveAdminSessionStatus(
+  // Pre-provisioned UID-bound admin (created by owner with password, no email code required) unlocks Backoffice
+  const preProvisionedAdminSession = resolveAdminSessionStatus(
     { email: 'treinador@gmail.com', emailVerified: false, uid: 'uid_coach_1' },
     ownerEmail,
     invites,
     activation,
   );
-  assert.equal(unverifiedInvitedSession.isAdmin, false);
+  assert.equal(preProvisionedAdminSession.isAdmin, true);
+  assert.equal(preProvisionedAdminSession.role, 'Treinador Principal');
+
+  // Mismatched UID cannot hijack another user's pre-provisioned admin record
+  const hijackedUidSession = resolveAdminSessionStatus(
+    { email: 'treinador@gmail.com', emailVerified: false, uid: 'uid_intruder' },
+    ownerEmail,
+    invites,
+    activation,
+  );
+  assert.equal(hijackedUidSession.isAdmin, false);
 });
 
 test('resolveAdminSessionStatus denies Backoffice access to anonymous users, fans, and unactivated invites', () => {
@@ -1141,3 +1152,120 @@ test('validateEmailAuthInput and mapFirebaseAuthErrorPt validate sign-in, regist
     mapFirebaseAuthErrorPt({ code: 'auth/operation-not-allowed' }).includes('Email/Password'),
   );
 });
+
+test('supports any email provider (Outlook, Hotmail, Sapo, iCloud, custom domains) for users and admins', () => {
+  const ownerEmail = 'rodrigo2006RODRIGO2006@gmail.com';
+  const nonGmailAdmins = [
+    'treinador@outlook.pt',
+    'direcao@sapo.pt',
+    'gestor@hotmail.com',
+    'presidente@icloud.com',
+    'equipa@elpinador.pt',
+  ];
+
+  for (const email of nonGmailAdmins) {
+    const adminCheck = validateAdminAccountInput(
+      { displayName: 'Equipa Clube', email, role: 'Administrador Geral' },
+      [],
+      ownerEmail,
+    );
+    assert.equal(adminCheck.valid, true, `Expected admin email ${email} to be accepted`);
+
+    const regCheck = validateEmailAuthInput({
+      mode: 'register',
+      displayName: 'Equipa Clube',
+      email,
+      password: 'Password2026',
+      confirmPassword: 'Password2026',
+    });
+    assert.equal(regCheck.valid, true, `Expected registration email ${email} to be accepted`);
+  }
+
+  const sapoInvite: AdminAccount = {
+    id: 'adm_sapo',
+    displayName: 'Direção Sapo',
+    email: 'direcao@sapo.pt',
+    role: 'Administrador Geral',
+    active: true,
+    invitedByEmail: normalizeEmail(ownerEmail),
+    createdAt: '2026-12-06T10:00:00Z',
+    updatedAt: '2026-12-06T10:00:00Z',
+  };
+  const sapoActivation: AdminActivationRecord = {
+    uid: 'uid_sapo',
+    email: 'direcao@sapo.pt',
+    displayName: 'Direção Sapo',
+    role: 'Administrador Geral',
+    inviteId: 'adm_sapo',
+    active: true,
+    createdAt: '2026-12-06T10:05:00Z',
+    updatedAt: '2026-12-06T10:05:00Z',
+  };
+
+  assert.equal(
+    resolveAdminSessionStatus(
+      { email: 'direcao@sapo.pt', emailVerified: false, uid: 'uid_sapo' },
+      ownerEmail,
+      [sapoInvite],
+      null,
+    ).isAdmin,
+    false,
+  );
+  assert.equal(
+    resolveAdminSessionStatus(
+      { email: 'direcao@sapo.pt', emailVerified: false, uid: 'uid_sapo' },
+      ownerEmail,
+      [sapoInvite],
+      sapoActivation,
+    ).isAdmin,
+    true,
+  );
+  assert.equal(
+    resolveAdminSessionStatus(
+      { email: 'direcao@sapo.pt', emailVerified: true, uid: 'uid_sapo' },
+      ownerEmail,
+      [sapoInvite],
+      sapoActivation,
+    ).isAdmin,
+    true,
+  );
+
+  const validWithPassword = validateAdminAccountInput(
+    {
+      displayName: 'Adjunto Clube',
+      email: 'adjunto@outlook.pt',
+      role: 'Treinador Principal',
+      password: 'Pina2026!',
+    },
+    [],
+    ownerEmail,
+  );
+  assert.equal(validWithPassword.valid, true);
+  assert.equal(validWithPassword.data?.password, 'Pina2026!');
+
+  const shortAdminPassword = validateAdminAccountInput(
+    {
+      displayName: 'Adjunto Clube',
+      email: 'adjunto@outlook.pt',
+      role: 'Treinador Principal',
+      password: '123',
+    },
+    [],
+    ownerEmail,
+  );
+  assert.equal(shortAdminPassword.valid, false);
+
+  const oversizedAdminPassword = validateAdminAccountInput(
+    {
+      displayName: 'Adjunto Clube',
+      email: 'adjunto@outlook.pt',
+      role: 'Treinador Principal',
+      password: 'a'.repeat(129),
+    },
+    [],
+    ownerEmail,
+  );
+  assert.equal(oversizedAdminPassword.valid, false);
+});
+
+
